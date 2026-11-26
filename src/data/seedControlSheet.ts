@@ -203,6 +203,7 @@ export const SEED_SETTINGS: SiteSettings = {
   target_delivery_minutes: '30 to 45',
   sheet_version: '1.0',
   apps_script_url: '',
+  google_maps_api_key: '',
 };
 
 export const SEED_ORDERS: OrderRecord[] = [];

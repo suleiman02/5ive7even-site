@@ -1,5 +1,6 @@
 import React, {createContext, useContext} from 'react';
 import {APIProvider} from '@vis.gl/react-google-maps';
+import {useStore} from '../context/StoreContext';
 
 interface MapsAvailabilityContextValue {
   hasMapsKey: boolean;
@@ -14,7 +15,10 @@ export function useMapsAvailability() {
 }
 
 export function MapsProvider({children}: {children: React.ReactNode}) {
-  const apiKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '').trim();
+  const {settings} = useStore();
+  const envKey = (import.meta.env.VITE_GOOGLE_MAPS_API_KEY ?? '').trim();
+  const adminKey = (settings.google_maps_api_key ?? '').trim();
+  const apiKey = envKey || adminKey;
 
   if (!apiKey) {
     return (
@@ -27,6 +31,7 @@ export function MapsProvider({children}: {children: React.ReactNode}) {
   return (
     <MapsAvailabilityContext.Provider value={{hasMapsKey: true}}>
       <APIProvider
+        key={apiKey}
         apiKey={apiKey}
         language="en"
         region="NG"

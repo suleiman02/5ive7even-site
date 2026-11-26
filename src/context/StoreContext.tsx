@@ -480,11 +480,15 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
         durationText,
       };
       setDeliveryPin(next);
-      // Only mark confirmed automatically when it's an active pin update rather than route-duration enrichment
+      // Only confirm location automatically when pin updates inside the active delivery radius
       if (durationText === undefined) {
-        setLocationConfirmed(true);
+        setLocationConfirmed(withinRadius);
         try {
-          sessionStorage.setItem('5ive7even_loc_confirmed', '1');
+          if (withinRadius) {
+            sessionStorage.setItem('5ive7even_loc_confirmed', '1');
+          } else {
+            sessionStorage.removeItem('5ive7even_loc_confirmed');
+          }
         } catch {
           // ignore storage errors
         }

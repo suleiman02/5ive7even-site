@@ -1848,6 +1848,20 @@ export function ControlHubModal({
                         className="w-full min-h-[42px] px-3 rounded-xl text-xs bg-white dark:bg-[#141418] border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
                       />
                     </div>
+                    <div className="md:col-span-2 space-y-1.5">
+                      <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                        Google Maps Browser Key (Optional · for Places Search &amp; Route Lines)
+                      </label>
+                      <input
+                        type="text"
+                        value={settings.google_maps_api_key ?? ''}
+                        onChange={(e) =>
+                          updateSettings({google_maps_api_key: e.target.value.trim()})
+                        }
+                        placeholder="Optional AIza... key restricted to your domain (Live Embed Map works even without this)"
+                        className="w-full min-h-[42px] px-3 rounded-xl text-xs font-mono bg-white dark:bg-[#141418] border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
+                      />
+                    </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">

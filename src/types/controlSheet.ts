@@ -78,6 +78,7 @@ export interface SiteSettings {
   target_delivery_minutes: string;
   sheet_version: string;
   apps_script_url: string;
+  google_maps_api_key?: string;
 }
 
 export interface OrderRecord {

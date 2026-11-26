@@ -1,5 +1,5 @@
 import {Component, ReactNode, useCallback, useEffect, useRef, useState} from 'react';
-import {AnimatePresence, motion} from 'motion/react';
+import {AnimatePresence, motion, MotionConfig} from 'motion/react';
 import {AlertCircle, CheckCircle2, Info, MessageCircle, X} from 'lucide-react';
 import {StoreProvider, useStore} from './context/StoreContext';
 import {MapsProvider} from './components/MapsProvider';
@@ -121,10 +121,19 @@ function AppShell() {
     return null;
   });
   const [isScrolled, setIsScrolled] = useState(false);
+  const [whatsappBubbleOpen, setWhatsappBubbleOpen] = useState(false);
+  const whatsappOpenScrollYRef = useRef(0);
   const pendingPostLocationActionRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
-    const onScroll = () => setIsScrolled(window.scrollY > 90);
+    const onScroll = () => {
+      const y = window.scrollY;
+      const scrolled = y > 90;
+      setIsScrolled(scrolled);
+      if (!scrolled || Math.abs(y - whatsappOpenScrollYRef.current) > 24) {
+        setWhatsappBubbleOpen(false);
+      }
+    };
     onScroll();
     window.addEventListener('scroll', onScroll, {passive: true});
     return () => window.removeEventListener('scroll', onScroll);
@@ -336,11 +345,11 @@ function AppShell() {
       <CartDrawer
         open={cartOpen}
         onClose={() => setCartOpen(false)}
+        onAddMoreFromMenu={() => navigateToSection('menu')}
         onOpenZonesMap={() => navigateToSection('zones')}
         onRequestLocationCheck={() => setLocationGateOpen(true)}
         onOrderPlaced={(order) => {
           setConfirmedOrder(order);
-          navigateToSection('track');
         }}
       />
 
@@ -392,21 +401,51 @@ function AppShell() {
         }}
       />
 
-      {/* Persistent Noticeable WhatsApp Order Button (collapses into bubble when scrolling) */}
-      <a
-        href={buildWhatsAppQuickOrderUrl(settings.whatsapp, settings.business_name)}
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={() => vibrateTap()}
-        title="Order directly on WhatsApp"
-        aria-label="Order directly on WhatsApp"
-        className={`fixed bottom-16 md:bottom-6 left-4 z-30 inline-flex items-center justify-center rounded-full bg-emerald-500 text-zinc-950 font-semibold text-xs shadow-[0_10px_28px_rgba(16,185,129,0.35)] hover:bg-emerald-400 active:scale-[0.97] transition-all duration-200 ${
-          isScrolled ? 'w-12 h-12 px-0' : 'min-h-[44px] px-4 gap-2'
-        }`}
-      >
-        <MessageCircle className="w-5 h-5 shrink-0" />
-        {!isScrolled && <span className="whitespace-nowrap">WhatsApp Order</span>}
-      </a>
+      {/* Single Scroll-Triggered WhatsApp Bubble: compact icon by default, says Order on WhatsApp when clicked, closes when scrolling */}
+      <AnimatePresence>
+        {isScrolled &&
+          (whatsappBubbleOpen ? (
+            <motion.a
+              key="whatsapp-bubble-open"
+              initial={{opacity: 0, scale: 0.92}}
+              animate={{opacity: 1, scale: 1}}
+              exit={{opacity: 0, scale: 0.92}}
+              transition={{duration: 0.16, ease: [0.16, 1, 0.3, 1]}}
+              href={buildWhatsAppQuickOrderUrl(settings.whatsapp, settings.business_name)}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => {
+                vibrateTap();
+                setWhatsappBubbleOpen(false);
+              }}
+              title="Order on WhatsApp"
+              aria-label="Order on WhatsApp"
+              className="fixed bottom-16 md:bottom-6 left-4 z-40 inline-flex items-center justify-center gap-2 min-h-[44px] px-3.5 rounded-full bg-emerald-500 text-zinc-950 font-semibold text-xs shadow-[0_10px_28px_rgba(16,185,129,0.42)] hover:bg-emerald-400 active:scale-[0.97] transition-colors"
+            >
+              <MessageCircle className="w-4 h-4 shrink-0" />
+              <span className="whitespace-nowrap">Order on WhatsApp</span>
+            </motion.a>
+          ) : (
+            <motion.button
+              key="whatsapp-bubble-closed"
+              type="button"
+              initial={{opacity: 0, y: 14, scale: 0.9}}
+              animate={{opacity: 1, y: 0, scale: 1}}
+              exit={{opacity: 0, y: 10, scale: 0.9}}
+              transition={{duration: 0.18, ease: [0.16, 1, 0.3, 1]}}
+              onClick={() => {
+                vibrateTap();
+                whatsappOpenScrollYRef.current = window.scrollY;
+                setWhatsappBubbleOpen(true);
+              }}
+              title="Order on WhatsApp"
+              aria-label="Order on WhatsApp"
+              className="fixed bottom-16 md:bottom-6 left-4 z-40 inline-flex items-center justify-center w-11 h-11 rounded-full bg-emerald-500 text-zinc-950 shadow-[0_10px_28px_rgba(16,185,129,0.42)] hover:bg-emerald-400 active:scale-[0.96] transition-colors"
+            >
+              <MessageCircle className="w-5 h-5 shrink-0" />
+            </motion.button>
+          ))}
+      </AnimatePresence>
 
       <SiteAssistantWidget
         collapsed={isScrolled}
@@ -458,11 +497,13 @@ function AppShell() {
 export default function App() {
   return (
     <AppErrorBoundary>
-      <StoreProvider>
-        <MapsProvider>
-          <AppShell />
-        </MapsProvider>
-      </StoreProvider>
+      <MotionConfig reducedMotion="user">
+        <StoreProvider>
+          <MapsProvider>
+            <AppShell />
+          </MapsProvider>
+        </StoreProvider>
+      </MotionConfig>
     </AppErrorBoundary>
   );
 }

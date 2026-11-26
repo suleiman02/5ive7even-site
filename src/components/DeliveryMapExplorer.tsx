@@ -1,4 +1,4 @@
-import {FormEvent, useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {FormEvent, MouseEvent, useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   AdvancedMarker,
   APILoadingStatus,
@@ -179,6 +179,215 @@ function DeliveryRouteLayer({
   return null;
 }
 
+const ABUJA_QUICK_AREAS = [
+  {label: 'Kubwa Central', lat: 9.1536, lng: 7.3269},
+  {label: 'Gwarinpa Estate', lat: 9.1099, lng: 7.4042},
+  {label: 'Dakwa', lat: 9.1375, lng: 7.2695},
+  {label: 'Dawaki', lat: 9.1241, lng: 7.3728},
+  {label: 'Dutse Alhaji', lat: 9.1462, lng: 7.3592},
+];
+
+function MapCameraController({
+  destination,
+}: {
+  destination: google.maps.LatLngLiteral;
+}) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (!map) return;
+    map.panTo(destination);
+  }, [map, destination.lat, destination.lng]);
+
+  return null;
+}
+
+function InteractiveZoneFallbackMap({
+  reason,
+}: {
+  reason: 'missing_key' | 'auth_or_load_error';
+}) {
+  const {settings, deliveryZones, deliveryPin, setDeliveryPinCoords} = useStore();
+  const maxSpanKm = Math.max(settings.max_radius_km + 2, 14);
+  const kmPerDegLat = 110.574;
+  const kmPerDegLng =
+    111.32 * Math.cos((settings.kitchen_lat * Math.PI) / 180);
+
+  const toPercent = (lat: number, lng: number) => {
+    const dxKm = (lng - settings.kitchen_lng) * kmPerDegLng;
+    const dyKm = (lat - settings.kitchen_lat) * kmPerDegLat;
+    const x = 50 + (dxKm / maxSpanKm) * 44;
+    const y = 50 - (dyKm / maxSpanKm) * 44;
+    return {
+      x: Math.max(4, Math.min(96, x)),
+      y: Math.max(6, Math.min(94, y)),
+    };
+  };
+
+  const handleSurfaceClick = (e: MouseEvent<HTMLDivElement>) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const px = ((e.clientX - rect.left) / rect.width) * 100;
+    const py = ((e.clientY - rect.top) / rect.height) * 100;
+    const dxKm = ((px - 50) / 44) * maxSpanKm;
+    const dyKm = ((50 - py) / 44) * maxSpanKm;
+    const lat = settings.kitchen_lat + dyKm / kmPerDegLat;
+    const lng = settings.kitchen_lng + dxKm / kmPerDegLng;
+    vibrateTap();
+    setDeliveryPinCoords(
+      lat,
+      lng,
+      `Pinned (${lat.toFixed(4)}, ${lng.toFixed(4)})`
+    );
+  };
+
+  const customerPos = toPercent(deliveryPin.lat, deliveryPin.lng);
+  const hostLabel =
+    typeof window !== 'undefined' ? window.location.hostname : 'this host';
+
+  return (
+    <div className="absolute inset-0 w-full h-full flex flex-col bg-zinc-950 text-zinc-100 select-none">
+      {/* Interactive Coordinate Zone Canvas */}
+      <div
+        onClick={handleSurfaceClick}
+        role="application"
+        aria-label="Interactive Abuja delivery zone coverage map. Tap anywhere to move your delivery pin."
+        className="relative flex-1 overflow-hidden cursor-crosshair bg-[radial-gradient(circle_at_center,rgba(245,158,11,0.12)_0%,rgba(10,10,12,0.98)_72%)]"
+      >
+        {/* Subtle coordinate grid */}
+        <div
+          aria-hidden="true"
+          className="absolute inset-0 opacity-20"
+          style={{
+            backgroundImage:
+              'linear-gradient(to right, rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.08) 1px, transparent 1px)',
+            backgroundSize: '36px 36px',
+          }}
+        />
+
+        {/* Top Map Legend */}
+        <div className="absolute top-3 left-3 right-3 z-20 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900/90 border border-white/10 text-[11px] font-medium text-zinc-200 backdrop-blur-sm">
+            <MapPin className="w-3.5 h-3.5 text-amber-400" />
+            <span>Tap anywhere on map or landmark to set pin</span>
+          </span>
+          <a
+            href={buildGoogleMapsSearchLink(deliveryPin.lat, deliveryPin.lng)}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className="pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-500 text-zinc-950 text-[11px] font-semibold hover:bg-amber-400 transition-colors"
+          >
+            <span>Open Google Maps</span>
+            <ExternalLink className="w-3 h-3" />
+          </a>
+        </div>
+
+        {/* SVG Zone Rings & Route Connector */}
+        <svg
+          viewBox="0 0 100 100"
+          preserveAspectRatio="none"
+          className="absolute inset-0 w-full h-full pointer-events-none"
+        >
+          {deliveryZones.map((zone, idx) => {
+            const r = (zone.max_km / maxSpanKm) * 44;
+            const isOuter = idx === deliveryZones.length - 1;
+            return (
+              <circle
+                key={zone.zone}
+                cx={50}
+                cy={50}
+                r={r}
+                fill="rgba(245, 158, 11, 0.03)"
+                stroke={isOuter ? 'rgba(239, 68, 68, 0.45)' : 'rgba(245, 158, 11, 0.28)'}
+                strokeWidth="0.35"
+                strokeDasharray={isOuter ? '1.2 1' : undefined}
+              />
+            );
+          })}
+
+          <line
+            x1={50}
+            y1={50}
+            x2={customerPos.x}
+            y2={customerPos.y}
+            stroke={deliveryPin.withinRadius ? '#F59E0B' : '#EF4444'}
+            strokeWidth="0.55"
+            strokeDasharray="1.4 1"
+          />
+        </svg>
+
+        {/* Plotted Abuja Landmarks */}
+        {ABUJA_QUICK_AREAS.map((spot) => {
+          const p = toPercent(spot.lat, spot.lng);
+          return (
+            <button
+              key={spot.label}
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                vibrateTap();
+                setDeliveryPinCoords(spot.lat, spot.lng, `${spot.label}, Abuja`);
+              }}
+              style={{left: `${p.x}%`, top: `${p.y}%`}}
+              className="absolute -translate-x-1/2 -translate-y-1/2 z-10 group flex flex-col items-center"
+            >
+              <span className="w-2.5 h-2.5 rounded-full bg-zinc-200 border border-zinc-950 group-hover:bg-amber-400 group-hover:scale-125 transition-all" />
+              <span className="mt-1 px-1.5 py-0.5 rounded bg-zinc-900/90 border border-white/10 text-[10px] font-medium text-zinc-200 whitespace-nowrap group-hover:border-amber-400/60">
+                {spot.label}
+              </span>
+            </button>
+          );
+        })}
+
+        {/* Kitchen Center Pin */}
+        <div
+          style={{left: '50%', top: '50%'}}
+          className="absolute -translate-x-1/2 -translate-y-1/2 z-10 pointer-events-none flex flex-col items-center"
+        >
+          <span className="w-4 h-4 rounded-full bg-red-500 border-2 border-white shadow-lg" />
+          <span className="mt-1 px-1.5 py-0.5 rounded bg-red-600 text-white text-[10px] font-bold whitespace-nowrap shadow">
+            {settings.business_name} Kitchen
+          </span>
+        </div>
+
+        {/* Active Customer Delivery Pin */}
+        <div
+          style={{left: `${customerPos.x}%`, top: `${customerPos.y}%`}}
+          className="absolute -translate-x-1/2 -translate-y-full z-20 pointer-events-none flex flex-col items-center transition-all duration-200"
+        >
+          <span
+            className={`px-2 py-0.5 rounded-md text-[10px] font-bold whitespace-nowrap shadow-md mb-1 ${
+              deliveryPin.withinRadius
+                ? 'bg-amber-500 text-zinc-950'
+                : 'bg-red-500 text-white'
+            }`}
+          >
+            Your Pin · {deliveryPin.distanceKm} km
+          </span>
+          <MapPin
+            className={`w-6 h-6 drop-shadow-md ${
+              deliveryPin.withinRadius ? 'text-amber-400' : 'text-red-400'
+            }`}
+            fill="currentColor"
+          />
+        </div>
+      </div>
+
+      {/* Bottom Host/Key Setup Note */}
+      <div className="px-3.5 py-2.5 bg-zinc-900/95 border-t border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-[11px] text-zinc-400">
+        <span>
+          {reason === 'missing_key'
+            ? 'Live Google Map tiles need VITE_GOOGLE_MAPS_API_KEY in your hosting Environment Variables (then redeploy).'
+            : `Live Google Map tiles were blocked on ${hostLabel}. Add https://*.vercel.app/* to your Google Cloud API key HTTP referrers.`}
+        </span>
+        <span className="font-mono text-[10px] text-amber-400 shrink-0">
+          Interactive Zone Map Active
+        </span>
+      </div>
+    </div>
+  );
+}
+
 function InteractiveGoogleMapCanvas({
   onRouteInfo,
 }: {
@@ -189,6 +398,20 @@ function InteractiveGoogleMapCanvas({
   const loadingStatus = useApiLoadingStatus();
   const [kitchenRef, kitchenMarker] = useAdvancedMarkerRef();
   const [showKitchenInfo, setShowKitchenInfo] = useState(false);
+  const [authBlocked, setAuthBlocked] = useState(false);
+
+  useEffect(() => {
+    const onQuotaOrAuth = () => {
+      if (
+        loadingStatus === APILoadingStatus.FAILED ||
+        loadingStatus === APILoadingStatus.AUTH_FAILURE
+      ) {
+        setAuthBlocked(true);
+      }
+    };
+    window.addEventListener('gmp-quota-exceeded', onQuotaOrAuth);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuotaOrAuth);
+  }, [loadingStatus]);
 
   const kitchenPos = useMemo(
     () => ({lat: settings.kitchen_lat, lng: settings.kitchen_lng}),
@@ -201,42 +424,37 @@ function InteractiveGoogleMapCanvas({
   );
 
   if (
+    authBlocked ||
     loadingStatus === APILoadingStatus.FAILED ||
     loadingStatus === APILoadingStatus.AUTH_FAILURE
   ) {
-    return (
-      <div className="w-full h-full flex flex-col items-center justify-center p-6 text-center bg-zinc-900 text-zinc-300">
-        <MapPin className="w-8 h-8 text-amber-500 mb-3" />
-        <p className="text-sm font-semibold">Interactive map unavailable</p>
-        <p className="text-xs text-zinc-400 mt-1 max-w-xs">
-          Use the landmark presets or GPS button on the left to calculate your delivery zone and fee.
-        </p>
-      </div>
-    );
+    return <InteractiveZoneFallbackMap reason="auth_or_load_error" />;
   }
 
   return (
-    <GoogleMap
-      mapId="DEMO_MAP_ID"
-      defaultCenter={kitchenPos}
-      defaultZoom={12}
-      gestureHandling="greedy"
-      colorScheme={theme === 'dark' ? ColorScheme.DARK : ColorScheme.LIGHT}
-      disableDefaultUI={false}
-      streetViewControl={false}
-      mapTypeControl={false}
-      internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
-      style={{width: '100%', height: '100%'}}
-      onClick={(ev) => {
-        const latLng = ev.detail.latLng;
-        if (!latLng) return;
-        setDeliveryPinCoords(
-          latLng.lat,
-          latLng.lng,
-          `Pinned (${latLng.lat.toFixed(4)}, ${latLng.lng.toFixed(4)})`
-        );
-      }}
-    >
+    <div className="absolute inset-0 w-full h-full">
+      <GoogleMap
+        mapId="DEMO_MAP_ID"
+        defaultCenter={kitchenPos}
+        defaultZoom={12}
+        gestureHandling="greedy"
+        colorScheme={theme === 'dark' ? ColorScheme.DARK : ColorScheme.LIGHT}
+        disableDefaultUI={false}
+        streetViewControl={false}
+        mapTypeControl={false}
+        internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
+        style={{width: '100%', height: '100%'}}
+        onClick={(ev) => {
+          const latLng = ev.detail.latLng;
+          if (!latLng) return;
+          setDeliveryPinCoords(
+            latLng.lat,
+            latLng.lng,
+            `Pinned (${latLng.lat.toFixed(4)}, ${latLng.lng.toFixed(4)})`
+          );
+        }}
+      >
+        <MapCameraController destination={destPos} />
       {/* Concentric Delivery Zone Circles from Kitchen */}
       {deliveryZones.map((zone, idx) => (
         <Circle
@@ -295,7 +513,8 @@ function InteractiveGoogleMapCanvas({
         destination={destPos}
         onRouteInfo={onRouteInfo}
       />
-    </GoogleMap>
+      </GoogleMap>
+    </div>
   );
 }
 
@@ -377,14 +596,6 @@ function PlacesSearchInput({
     </div>
   );
 }
-
-const ABUJA_QUICK_AREAS = [
-  {label: 'Kubwa Central', lat: 9.1536, lng: 7.3269},
-  {label: 'Gwarinpa Estate', lat: 9.1099, lng: 7.4042},
-  {label: 'Dakwa', lat: 9.1375, lng: 7.2695},
-  {label: 'Dawaki', lat: 9.1241, lng: 7.3728},
-  {label: 'Dutse Alhaji', lat: 9.1462, lng: 7.3592},
-];
 
 export function DeliveryMapExplorer({onStartOrder}: {onStartOrder?: () => void}) {
   const {
@@ -641,20 +852,12 @@ export function DeliveryMapExplorer({onStartOrder}: {onStartOrder?: () => void})
             </div>
           </div>
 
-          {/* Right Panel: Interactive Google Map (Fixed explicit height per CF2) */}
-          <div className="lg:col-span-7 rounded-2xl overflow-hidden border border-zinc-900/[0.08] dark:border-white/[0.08] bg-zinc-900 h-[380px] md:h-[480px] lg:h-auto lg:min-h-[480px] relative">
+          {/* Right Panel: Interactive Google Map (Fixed explicit height across all viewports per CF2) */}
+          <div className="lg:col-span-7 rounded-2xl overflow-hidden border border-zinc-900/[0.08] dark:border-white/[0.08] bg-zinc-950 h-[380px] md:h-[480px] lg:h-[560px] relative">
             {hasMapsKey ? (
               <InteractiveGoogleMapCanvas onRouteInfo={handleRouteInfo} />
             ) : (
-              <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center bg-zinc-950 text-zinc-300">
-                <MapPin className="w-10 h-10 text-amber-500 mb-3" />
-                <p className="font-display text-lg font-semibold text-white">
-                  Google Maps Ready
-                </p>
-                <p className="text-xs text-zinc-400 mt-1.5 max-w-sm">
-                  Tap any Abuja landmark or Use My GPS to compute your distance and delivery fee, or view your pin directly in Google Maps.
-                </p>
-              </div>
+              <InteractiveZoneFallbackMap reason="missing_key" />
             )}
           </div>
         </div>

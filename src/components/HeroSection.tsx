@@ -1,6 +1,16 @@
 import {useState} from 'react';
 import {AnimatePresence, motion} from 'motion/react';
-import {ArrowRight, ChevronLeft, ChevronRight, MapPin, MessageCircle} from 'lucide-react';
+import {
+  ArrowRight,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Flame,
+  MapPin,
+  MessageCircle,
+  ShieldCheck,
+  Utensils,
+} from 'lucide-react';
 import {useStore} from '../context/StoreContext';
 import {vibrateTap} from '../utils/haptics';
 import {buildWhatsAppQuickOrderUrl} from '../utils/whatsapp';
@@ -44,12 +54,17 @@ export function HeroSection({onOrderClick, onZonesClick}: HeroSectionProps) {
   return (
     <section
       id="home"
-      className="border-b border-zinc-900/[0.08] dark:border-white/[0.08] pt-8 pb-12 md:pt-14 md:pb-16"
+      className="border-b border-zinc-900/[0.08] dark:border-white/[0.08] pt-5 pb-8 md:pt-12 md:pb-14"
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-6">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-stretch">
           {/* Left Column: Brand Message & Focal CTA */}
-          <div className="lg:col-span-6 flex flex-col justify-between gap-8 py-2">
+          <motion.div
+            initial={{opacity: 0, y: 12}}
+            animate={{opacity: 1, y: 0}}
+            transition={{duration: 0.24, ease: [0.16, 1, 0.3, 1]}}
+            className="lg:col-span-6 flex flex-col justify-between gap-6 py-1"
+          >
             <div className="space-y-5">
               <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-zinc-600 dark:text-zinc-400">
                 <span>{settings.service_areas}</span>
@@ -83,15 +98,15 @@ export function HeroSection({onOrderClick, onZonesClick}: HeroSectionProps) {
               </p>
             </div>
 
-            <div className="space-y-6">
-              <div className="flex flex-wrap items-center gap-3">
+            <div className="space-y-4">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5">
                 <button
                   type="button"
                   onClick={() => {
                     vibrateTap();
                     onOrderClick();
                   }}
-                  className="inline-flex items-center justify-center gap-2.5 min-h-[48px] px-6 py-3 rounded-xl text-sm font-semibold whitespace-nowrap shrink-0 bg-amber-500 text-zinc-950 hover:bg-amber-400 active:scale-[0.98] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500"
+                  className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 min-h-[46px] px-5 py-2.5 rounded-xl text-sm font-semibold whitespace-nowrap shrink-0 bg-amber-500 text-zinc-950 hover:bg-amber-400 active:scale-[0.98] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500"
                 >
                   <span>Build Your Combo</span>
                   <ArrowRight className="w-4 h-4" />
@@ -102,10 +117,10 @@ export function HeroSection({onOrderClick, onZonesClick}: HeroSectionProps) {
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() => vibrateTap()}
-                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-5 py-3 rounded-xl text-sm font-semibold whitespace-nowrap shrink-0 bg-emerald-500 text-zinc-950 hover:bg-emerald-400 active:scale-[0.98] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-emerald-500"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 bg-emerald-500 text-zinc-950 hover:bg-emerald-400 active:scale-[0.98] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-emerald-500"
                 >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>Order on WhatsApp</span>
+                  <MessageCircle className="w-4 h-4 shrink-0" />
+                  <span>WhatsApp Order</span>
                 </a>
 
                 <button
@@ -114,9 +129,9 @@ export function HeroSection({onOrderClick, onZonesClick}: HeroSectionProps) {
                     vibrateTap();
                     onZonesClick();
                   }}
-                  className="inline-flex items-center justify-center gap-2 min-h-[48px] px-4 py-3 rounded-xl text-sm font-medium whitespace-nowrap shrink-0 border border-zinc-900/15 dark:border-white/15 text-zinc-900 dark:text-zinc-200 hover:bg-zinc-900/5 dark:hover:bg-white/5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-amber-500"
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[46px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 border border-zinc-900/15 dark:border-white/15 text-zinc-900 dark:text-zinc-200 hover:bg-zinc-900/5 dark:hover:bg-white/5 transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-amber-500"
                 >
-                  <MapPin className="w-4 h-4 text-amber-500" />
+                  <MapPin className="w-4 h-4 text-amber-500 shrink-0" />
                   <span>Delivery Zone</span>
                 </button>
               </div>
@@ -124,10 +139,10 @@ export function HeroSection({onOrderClick, onZonesClick}: HeroSectionProps) {
               <div className="text-xs text-zinc-500 dark:text-zinc-400 flex flex-wrap items-center gap-2">
                 <span>{settings.opening_hours}</span>
                 <span aria-hidden="true">/</span>
-                <span>WhatsApp instant order &amp; receipt confirmation</span>
+                <span>Order cleanly on site or message WhatsApp</span>
               </div>
             </div>
-          </div>
+          </motion.div>
 
           {/* Right Column: Interactive Swipeable Media Frame */}
           <div className="lg:col-span-6 flex">
@@ -213,38 +228,42 @@ export function HeroSection({onOrderClick, onZonesClick}: HeroSectionProps) {
           </div>
         </div>
 
-        {/* 4-Column Fulfillment Strip */}
-        <div className="mt-10 pt-8 border-t border-zinc-900/[0.08] dark:border-white/[0.08] grid grid-cols-2 lg:grid-cols-4 gap-6">
-          <div>
-            <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              Cooked on Order
+        {/* 4-Column Fulfillment Strip with Crisp Functional Icons */}
+        <div className="mt-7 pt-6 border-t border-zinc-900/[0.08] dark:border-white/[0.08] grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+          <div className="space-y-1">
+            <p className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              <Flame className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              <span>Cooked on Order</span>
             </p>
-            <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
-              Every fries and yam batch leaves the kitchen hot.
-            </p>
-          </div>
-          <div>
-            <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">
-              {settings.target_delivery_minutes} Min Target
-            </p>
-            <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
-              Distance-priced delivery up to {settings.max_radius_km} km.
+            <p className="text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-400">
+              Every fries and yam batch leaves hot.
             </p>
           </div>
-          <div>
-            <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              Three House Dips
+          <div className="space-y-1">
+            <p className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100 tabular-nums">
+              <Clock className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              <span>{settings.target_delivery_minutes} Min Target</span>
             </p>
-            <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
-              7even Cream, 7even Red, and 7even Fire.
+            <p className="text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-400">
+              Zone pricing up to {settings.max_radius_km} km.
             </p>
           </div>
-          <div>
-            <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              Prepaid Dispatch
+          <div className="space-y-1">
+            <p className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              <Utensils className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+              <span>Three House Dips</span>
             </p>
-            <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-1">
-              Pay securely via Paystack or confirm transfer reference.
+            <p className="text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-400">
+              7even Cream, Red &amp; Fire.
+            </p>
+          </div>
+          <div className="space-y-1">
+            <p className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+              <span>Safe Payment</span>
+            </p>
+            <p className="text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-400">
+              Pay on site &amp; track live status.
             </p>
           </div>
         </div>

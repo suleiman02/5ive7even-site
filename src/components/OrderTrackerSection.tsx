@@ -138,9 +138,9 @@ export function OrderTrackerSection({
   return (
     <section
       id="track"
-      className="py-12 md:py-16 border-b border-zinc-900/[0.08] dark:border-white/[0.08]"
+      className="py-8 md:py-14 border-b border-zinc-900/[0.08] dark:border-white/[0.08]"
     >
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
         {/* Section Header + Search */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>

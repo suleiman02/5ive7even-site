@@ -4,11 +4,13 @@ import {
   AlertTriangle,
   CheckCircle2,
   CupSoda,
+  Flame,
   MapPin,
   MessageCircle,
   Plus,
   RotateCcw,
   Tag,
+  UtensilsCrossed,
   Wand2,
 } from 'lucide-react';
 import {useStore} from '../context/StoreContext';
@@ -214,17 +216,17 @@ export function MenuSection({
   return (
     <section
       id="menu"
-      className="py-12 md:py-16 border-b border-zinc-900/[0.08] dark:border-white/[0.08]"
+      className="py-8 md:py-14 border-b border-zinc-900/[0.08] dark:border-white/[0.08]"
     >
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-10">
-        {/* Header + Segmented Category Filter */}
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
+        {/* Header + Animated Segmented Category Filter */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
             <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950 dark:text-white">
               Menu
             </h2>
-            <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-              Pick fries, yam, or a Medium/Large mix with signature dips — plus 1 required drink per order.
+            <p className="text-xs sm:text-sm text-zinc-600 dark:text-zinc-400 mt-1">
+              Pick combos, extra drinks &amp; signature dips — multi-item orders welcome.
             </p>
           </div>
 
@@ -242,13 +244,20 @@ export function MenuSection({
                   role="tab"
                   aria-selected={selected}
                   onClick={() => handleCategoryChange(cat)}
-                  className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 ${
+                  className={`relative min-h-[36px] px-3.5 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 ${
                     selected
-                      ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-sm'
+                      ? 'text-zinc-950 dark:text-white'
                       : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200'
                   }`}
                 >
-                  {cat}
+                  {selected && (
+                    <motion.span
+                      layoutId="menu-category-pill"
+                      transition={{type: 'spring', stiffness: 420, damping: 34}}
+                      className="absolute inset-0 rounded-lg bg-white dark:bg-zinc-800 shadow-sm"
+                    />
+                  )}
+                  <span className="relative z-10">{cat}</span>
                 </button>
               );
             })}
@@ -327,24 +336,25 @@ export function MenuSection({
         )}
 
         {/* Simple 3-Step Visual Guide */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+        <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
           {[
-            {step: '1', text: 'Tap a combo or drink below'},
-            {step: '2', text: 'Pick fries/yam, dip & drink'},
-            {step: '3', text: 'Pay & confirm on WhatsApp'},
-          ].map((g) => (
-            <div
-              key={g.step}
-              className="px-3.5 py-2.5 rounded-xl bg-white dark:bg-[#131316] border border-zinc-900/[0.07] dark:border-white/[0.07] flex items-center gap-2.5"
-            >
-              <span className="w-6 h-6 rounded-full bg-amber-500 text-zinc-950 font-mono text-xs font-bold flex items-center justify-center shrink-0">
-                {g.step}
-              </span>
-              <span className="text-xs font-medium text-zinc-800 dark:text-zinc-200">
-                {g.text}
-              </span>
-            </div>
-          ))}
+            {icon: MapPin, text: '1. Zone check'},
+            {icon: UtensilsCrossed, text: '2. Combo & drinks'},
+            {icon: CheckCircle2, text: '3. Pay & track'},
+          ].map((g) => {
+            const Icon = g.icon;
+            return (
+              <div
+                key={g.text}
+                className="px-2.5 sm:px-3.5 py-2 rounded-xl bg-white dark:bg-[#131316] border border-zinc-900/[0.07] dark:border-white/[0.07] flex items-center gap-2"
+              >
+                <Icon className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                <span className="text-[11px] sm:text-xs font-medium text-zinc-800 dark:text-zinc-200 truncate">
+                  {g.text}
+                </span>
+              </div>
+            );
+          })}
         </div>
 
         {/* Quick Reorder Strip for Returning Customers */}
@@ -372,7 +382,7 @@ export function MenuSection({
         {/* Product Grid (with structured skeleton loading states while fetching/updating) */}
         <div
           aria-busy={isSyncing || isMenuUpdating}
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6"
         >
           {isSyncing || isMenuUpdating ? (
             Array.from({length: 4}).map((_, idx) => (
@@ -385,6 +395,7 @@ export function MenuSection({
                 <motion.article
                   key={item.id}
                   whileHover={{y: -2}}
+                  whileTap={{scale: 0.99}}
                   transition={{duration: 0.16, ease: [0.16, 1, 0.3, 1]}}
                   onClick={() => {
                     vibrateTap();
@@ -532,16 +543,17 @@ export function MenuSection({
         )}
 
         {/* Base & Signature Dips Reference Strip */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-2">
-          <div className="lg:col-span-4 rounded-2xl p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08]">
-            <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-              Combo Bases
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 pt-1">
+          <div className="lg:col-span-4 rounded-2xl p-4 sm:p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08]">
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+              <UtensilsCrossed className="w-3.5 h-3.5 text-amber-500" />
+              <span>Combo Bases</span>
             </p>
-            <div className="mt-4 space-y-4">
+            <div className="mt-3.5 space-y-3.5">
               {baseOptions.map((opt) => (
                 <div
                   key={opt.id}
-                  className="pb-4 last:pb-0 border-b last:border-b-0 border-zinc-900/[0.06] dark:border-white/[0.06]"
+                  className="pb-3.5 last:pb-0 border-b last:border-b-0 border-zinc-900/[0.06] dark:border-white/[0.06]"
                 >
                   <div className="flex items-center justify-between">
                     <span className="font-medium text-sm text-zinc-950 dark:text-white">
@@ -559,10 +571,11 @@ export function MenuSection({
             </div>
           </div>
 
-          <div className="lg:col-span-8 rounded-2xl p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08]">
+          <div className="lg:col-span-8 rounded-2xl p-4 sm:p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08]">
             <div className="flex items-center justify-between">
-              <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">
-                Signature Dips
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                <Flame className="w-3.5 h-3.5 text-amber-500" />
+                <span>Signature Dips</span>
               </p>
               <span className="text-xs text-zinc-500 dark:text-zinc-400">
                 Included with every combo

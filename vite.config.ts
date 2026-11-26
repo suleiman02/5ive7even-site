@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    base: '/5ive7even-Site/',
     plugins: [
       react(),
       tailwindcss(),

@@ -160,7 +160,11 @@ export function OrderTrackerSection({
                 value={lookupId}
                 onChange={(e) => {
                   const val = e.target.value;
-                  if (val.trim().toLowerCase() === 'admin' && onSecretAdminTrigger) {
+                  const normalized = val.trim().toLowerCase();
+                  if (
+                    (normalized === '#admin' || normalized === 'admin') &&
+                    onSecretAdminTrigger
+                  ) {
                     setLookupId('');
                     onSecretAdminTrigger();
                     return;

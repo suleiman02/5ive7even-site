@@ -79,8 +79,47 @@ function AppShell() {
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
   const [adminAuthOpen, setAdminAuthOpen] = useState(false);
   const [controlHubOpen, setControlHubOpen] = useState(false);
-  const [adminToken, setAdminToken] = useState<string | null>(null);
-  const [adminUsername, setAdminUsername] = useState<string | null>(null);
+  const [adminToken, setAdminToken] = useState<string | null>(() => {
+    try {
+      const raw = localStorage.getItem('5ive7even_admin_session');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        token?: string;
+        expiresAt?: number;
+      };
+      if (
+        typeof parsed.token === 'string' &&
+        typeof parsed.expiresAt === 'number' &&
+        parsed.expiresAt > Date.now()
+      ) {
+        return parsed.token;
+      }
+      localStorage.removeItem('5ive7even_admin_session');
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  });
+  const [adminUsername, setAdminUsername] = useState<string | null>(() => {
+    try {
+      const raw = localStorage.getItem('5ive7even_admin_session');
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        username?: string;
+        expiresAt?: number;
+      };
+      if (
+        typeof parsed.username === 'string' &&
+        typeof parsed.expiresAt === 'number' &&
+        parsed.expiresAt > Date.now()
+      ) {
+        return parsed.username;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  });
   const [isScrolled, setIsScrolled] = useState(false);
   const pendingPostLocationActionRef = useRef<(() => void) | null>(null);
 
@@ -104,27 +143,58 @@ function AppShell() {
     return () => window.removeEventListener('gmp-quota-exceeded', handler);
   }, []);
 
+  const clearAdminSession = useCallback(() => {
+    setAdminToken(null);
+    setAdminUsername(null);
+    try {
+      localStorage.removeItem('5ive7even_admin_session');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const saveAdminSession = useCallback((token: string, username: string) => {
+    setAdminToken(token);
+    setAdminUsername(username);
+    try {
+      localStorage.setItem(
+        '5ive7even_admin_session',
+        JSON.stringify({
+          token,
+          username,
+          expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+        })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const openAdminPortal = useCallback(async () => {
     if (window.location.hash !== '#admin') {
       window.history.replaceState(null, '', '#admin');
     }
     if (adminToken) {
+      if (adminToken.startsWith('local:')) {
+        setControlHubOpen(true);
+        return;
+      }
       try {
         const res = await fetch('/api/admin/verify', {
           headers: {Authorization: `Bearer ${adminToken}`},
         });
-        if (res.ok) {
+        const ct = res.headers.get('content-type') || '';
+        if (res.ok && ct.includes('application/json')) {
           setControlHubOpen(true);
           return;
         }
       } catch {
         // fall through to auth gate
       }
-      setAdminToken(null);
-      setAdminUsername(null);
+      clearAdminSession();
     }
     setAdminAuthOpen(true);
-  }, [adminToken]);
+  }, [adminToken, clearAdminSession]);
 
   const closeAdminViews = useCallback(() => {
     setAdminAuthOpen(false);
@@ -139,7 +209,7 @@ function AppShell() {
   }, []);
 
   const handleAdminSignOut = useCallback(async () => {
-    if (adminToken) {
+    if (adminToken && !adminToken.startsWith('local:')) {
       try {
         await fetch('/api/admin/logout', {
           method: 'POST',
@@ -149,22 +219,22 @@ function AppShell() {
         // ignore network errors on logout
       }
     }
-    setAdminToken(null);
-    setAdminUsername(null);
+    clearAdminSession();
     closeAdminViews();
-  }, [adminToken, closeAdminViews]);
+  }, [adminToken, clearAdminSession, closeAdminViews]);
 
-  // Route #admin hash to the login portal (never bypassing authentication)
+  // Route #admin hash or ?admin=1 query param to the portal (never bypassing auth)
   useEffect(() => {
-    const onHash = () => {
+    const checkRoute = () => {
       const h = window.location.hash.replace('#', '');
-      if (h === 'admin') {
+      const params = new URLSearchParams(window.location.search);
+      if (h === 'admin' || params.get('admin') === '1') {
         void openAdminPortal();
       }
     };
-    onHash();
-    window.addEventListener('hashchange', onHash);
-    return () => window.removeEventListener('hashchange', onHash);
+    checkRoute();
+    window.addEventListener('hashchange', checkRoute);
+    return () => window.removeEventListener('hashchange', checkRoute);
   }, [openAdminPortal]);
 
   const navigateToSection = useCallback((sectionId: string) => {
@@ -307,8 +377,7 @@ function AppShell() {
         open={adminAuthOpen}
         onClose={closeAdminViews}
         onAuthenticated={(token, username) => {
-          setAdminToken(token);
-          setAdminUsername(username);
+          saveAdminSession(token, username);
           setAdminAuthOpen(false);
           setControlHubOpen(true);
         }}

@@ -8,3 +8,4 @@ coverage/
 !.env.example
 .gmp_cache/
 .aistudio/
+.5ive7even-admin.json

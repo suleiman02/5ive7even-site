@@ -33,10 +33,77 @@ interface RateEntry {
   resetAt: number;
 }
 
-let claimedAdmin: ClaimedAdmin | null = null;
-const activeSessions = new Map<string, AdminSession>();
+interface PersistedAdminState {
+  claimedAdmin: ClaimedAdmin | null;
+  sessions: Record<string, AdminSession>;
+}
+
+const ADMIN_STATE_FILE = path.resolve(__dirname, '.5ive7even-admin.json');
+
+function loadAdminState(): PersistedAdminState {
+  try {
+    if (!fs.existsSync(ADMIN_STATE_FILE)) {
+      return {claimedAdmin: null, sessions: {}};
+    }
+    const raw = fs.readFileSync(ADMIN_STATE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<PersistedAdminState>;
+    const now = Date.now();
+    const validSessions: Record<string, AdminSession> = {};
+    if (parsed.sessions && typeof parsed.sessions === 'object') {
+      for (const [token, session] of Object.entries(parsed.sessions)) {
+        if (
+          session &&
+          typeof session.username === 'string' &&
+          typeof session.expiresAt === 'number' &&
+          session.expiresAt > now
+        ) {
+          validSessions[token] = session;
+        }
+      }
+    }
+    return {
+      claimedAdmin:
+        parsed.claimedAdmin &&
+        typeof parsed.claimedAdmin.username === 'string' &&
+        typeof parsed.claimedAdmin.salt === 'string' &&
+        typeof parsed.claimedAdmin.hash === 'string'
+          ? parsed.claimedAdmin
+          : null,
+      sessions: validSessions,
+    };
+  } catch {
+    return {claimedAdmin: null, sessions: {}};
+  }
+}
+
+const persistedAdmin = loadAdminState();
+let claimedAdmin: ClaimedAdmin | null = persistedAdmin.claimedAdmin;
+const activeSessions = new Map<string, AdminSession>(
+  Object.entries(persistedAdmin.sessions)
+);
 const authAttempts = new Map<string, RateEntry>();
 const chatAttempts = new Map<string, RateEntry>();
+
+function saveAdminState(): void {
+  try {
+    const now = Date.now();
+    const sessionsObj: Record<string, AdminSession> = {};
+    for (const [token, session] of activeSessions.entries()) {
+      if (session.expiresAt > now) {
+        sessionsObj[token] = session;
+      } else {
+        activeSessions.delete(token);
+      }
+    }
+    fs.writeFileSync(
+      ADMIN_STATE_FILE,
+      JSON.stringify({claimedAdmin, sessions: sessionsObj}, null, 2),
+      'utf8'
+    );
+  } catch {
+    // Non-fatal if filesystem is read-only
+  }
+}
 
 function sha256Digest(value: string): Buffer {
   return crypto.createHash('sha256').update(value, 'utf8').digest();
@@ -71,6 +138,7 @@ function getValidSession(req: Request): AdminSession | null {
   if (!session) return null;
   if (Date.now() > session.expiresAt) {
     activeSessions.delete(token);
+    saveAdminState();
     return null;
   }
   return session;
@@ -82,6 +150,7 @@ function issueSessionToken(username: string): string {
     username,
     expiresAt: Date.now() + SESSION_TTL_MS,
   });
+  saveAdminState();
   return token;
 }
 
@@ -187,6 +256,7 @@ async function startServer() {
     res.json({
       configured: mode !== 'setup',
       mode,
+      usernameOptional: Boolean(envCreds && !envCreds.username),
       authenticated: Boolean(session),
       username: session?.username ?? null,
     });
@@ -222,6 +292,7 @@ async function startServer() {
       salt,
       hash,
     };
+    saveAdminState();
 
     const token = issueSessionToken(rawUsername);
     res.status(201).json({token, username: rawUsername});
@@ -241,16 +312,15 @@ async function startServer() {
     const rawPassword =
       typeof req.body?.password === 'string' ? req.body.password : '';
 
-    if (!rawUsername || !rawPassword) {
-      res.status(400).json({error: 'Username and password are required.'});
-      return;
-    }
-
     const envCreds = getEnvAdminCredentials();
     if (envCreds) {
+      if (!rawPassword || (envCreds.username && !rawUsername)) {
+        res.status(400).json({error: 'Username and password are required.'});
+        return;
+      }
       const userMatches = envCreds.username
         ? timingSafeEqualString(rawUsername, envCreds.username)
-        : rawUsername.length >= 3;
+        : true;
       const passMatches = timingSafeEqualString(rawPassword, envCreds.password);
       if (!userMatches || !passMatches) {
         res.status(401).json({error: 'Invalid username or password.'});
@@ -297,6 +367,7 @@ async function startServer() {
     const token = extractBearerToken(req);
     if (token) {
       activeSessions.delete(token);
+      saveAdminState();
     }
     res.json({ok: true});
   });

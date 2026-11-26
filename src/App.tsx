@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {Component, ReactNode, useCallback, useEffect, useRef, useState} from 'react';
 import {AnimatePresence, motion} from 'motion/react';
 import {AlertCircle, CheckCircle2, Info, MessageCircle, X} from 'lucide-react';
 import {StoreProvider, useStore} from './context/StoreContext';
@@ -12,6 +12,7 @@ import {DeliveryMapExplorer} from './components/DeliveryMapExplorer';
 import {OrderTrackerSection} from './components/OrderTrackerSection';
 import {ReviewsSection} from './components/ReviewsSection';
 import {CartDrawer} from './components/CartDrawer';
+import {LocationCheckModal} from './components/LocationCheckModal';
 import {ControlHubModal} from './components/ControlHubModal';
 import {AdminAuthModal} from './components/AdminAuthModal';
 import {WhatsAppOrderModal} from './components/WhatsAppOrderModal';
@@ -21,19 +22,67 @@ import {MenuItem, OrderRecord} from './types/controlSheet';
 import {buildWhatsAppQuickOrderUrl} from './utils/whatsapp';
 import {vibrateTap} from './utils/haptics';
 
+interface ErrorBoundaryState {
+  hasError: boolean;
+}
+
+class AppErrorBoundary extends Component<
+  {children: ReactNode},
+  ErrorBoundaryState
+> {
+  state: ErrorBoundaryState = {hasError: false};
+
+  static getDerivedStateFromError(): ErrorBoundaryState {
+    return {hasError: true};
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="min-h-screen flex flex-col items-center justify-center p-6 text-center bg-[#FAF9F7] text-zinc-900 dark:bg-[#0A0A0B] dark:text-zinc-100 space-y-4">
+          <h1 className="font-display text-2xl font-bold">
+            5ive7even had a quick hiccup
+          </h1>
+          <p className="text-sm text-zinc-600 dark:text-zinc-400 max-w-sm">
+            Tap reload below to refresh the menu and continue ordering.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="min-h-[44px] px-6 rounded-xl bg-amber-500 text-zinc-950 font-semibold text-sm hover:bg-amber-400"
+          >
+            Reload Page
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 function AppShell() {
-  const {settings, orders, toasts, dismissToast} = useStore();
+  const {
+    settings,
+    cart,
+    orders,
+    deliveryPin,
+    locationConfirmed,
+    toasts,
+    dismissToast,
+  } = useStore();
   const [booting, setBooting] = useState(true);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [activeSection, setActiveSection] = useState('home');
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  const [locationGateOpen, setLocationGateOpen] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
   const [adminAuthOpen, setAdminAuthOpen] = useState(false);
   const [controlHubOpen, setControlHubOpen] = useState(false);
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [adminUsername, setAdminUsername] = useState<string | null>(null);
   const [isScrolled, setIsScrolled] = useState(false);
+  const pendingPostLocationActionRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
     const onScroll = () => setIsScrolled(window.scrollY > 90);
@@ -118,13 +167,28 @@ function AppShell() {
     return () => window.removeEventListener('hashchange', onHash);
   }, [openAdminPortal]);
 
-  const navigateToSection = (sectionId: string) => {
+  const navigateToSection = useCallback((sectionId: string) => {
     setActiveSection(sectionId);
     const el = document.getElementById(sectionId);
     if (el) {
       el.scrollIntoView({behavior: 'smooth', block: 'start'});
     }
-  };
+  }, []);
+
+  const requireConfirmedLocation = useCallback(
+    (onReady: () => void) => {
+      if (
+        !settings.delivery_on ||
+        (locationConfirmed && deliveryPin.withinRadius)
+      ) {
+        onReady();
+        return;
+      }
+      pendingPostLocationActionRef.current = onReady;
+      setLocationGateOpen(true);
+    },
+    [settings.delivery_on, locationConfirmed, deliveryPin.withinRadius]
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF9F7] text-zinc-900 dark:bg-[#0A0A0B] dark:text-zinc-100">
@@ -152,20 +216,35 @@ function AppShell() {
       <Header
         activeSection={activeSection}
         onNavigate={navigateToSection}
+        onOrderNow={() =>
+          requireConfirmedLocation(() => navigateToSection('menu'))
+        }
         onOpenCart={() => setCartOpen(true)}
       />
 
       <main className="flex-1">
         <HeroSection
-          onOrderClick={() => navigateToSection('menu')}
+          onOrderClick={() =>
+            requireConfirmedLocation(() => navigateToSection('menu'))
+          }
           onZonesClick={() => navigateToSection('zones')}
         />
         <MenuSection
           onSelectItem={(item) => setSelectedItem(item)}
           onAppliedPromo={() => setCartOpen(true)}
           onQuickReorder={() => setCartOpen(true)}
+          onOpenLocationGate={() => setLocationGateOpen(true)}
+          onRequireLocation={requireConfirmedLocation}
         />
-        <DeliveryMapExplorer onStartOrder={() => setCartOpen(true)} />
+        <DeliveryMapExplorer
+          onStartOrder={() => {
+            if (cart.length > 0) {
+              setCartOpen(true);
+            } else {
+              navigateToSection('menu');
+            }
+          }}
+        />
         <OrderTrackerSection
           onOpenCart={() => setCartOpen(true)}
           onBrowseMenu={() => navigateToSection('menu')}
@@ -188,9 +267,29 @@ function AppShell() {
         open={cartOpen}
         onClose={() => setCartOpen(false)}
         onOpenZonesMap={() => navigateToSection('zones')}
+        onRequestLocationCheck={() => setLocationGateOpen(true)}
         onOrderPlaced={(order) => {
           setConfirmedOrder(order);
           navigateToSection('track');
+        }}
+      />
+
+      <LocationCheckModal
+        open={locationGateOpen}
+        onClose={() => {
+          pendingPostLocationActionRef.current = null;
+          setLocationGateOpen(false);
+        }}
+        onOpenFullMap={() => navigateToSection('zones')}
+        onConfirmed={() => {
+          setLocationGateOpen(false);
+          const pending = pendingPostLocationActionRef.current;
+          pendingPostLocationActionRef.current = null;
+          if (pending) {
+            pending();
+          } else {
+            navigateToSection('menu');
+          }
         }}
       />
 
@@ -289,10 +388,12 @@ function AppShell() {
 
 export default function App() {
   return (
-    <StoreProvider>
-      <MapsProvider>
-        <AppShell />
-      </MapsProvider>
-    </StoreProvider>
+    <AppErrorBoundary>
+      <StoreProvider>
+        <MapsProvider>
+          <AppShell />
+        </MapsProvider>
+      </StoreProvider>
+    </AppErrorBoundary>
   );
 }

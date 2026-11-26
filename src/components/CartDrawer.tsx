@@ -36,12 +36,14 @@ import {
   buildPaystackCheckoutUrl,
   triggerExternalPaymentLink,
 } from '../utils/payment';
+import {resolveAssetUrl} from '../utils/assets';
 import {buildWhatsAppOrderUrl, triggerWhatsAppLink} from '../utils/whatsapp';
 
 interface CartDrawerProps {
   open: boolean;
   onClose: () => void;
   onOpenZonesMap: () => void;
+  onRequestLocationCheck?: () => void;
   onOrderPlaced: (order: OrderRecord) => void;
 }
 
@@ -49,6 +51,7 @@ export function CartDrawer({
   open,
   onClose,
   onOpenZonesMap,
+  onRequestLocationCheck,
   onOrderPlaced,
 }: CartDrawerProps) {
   const {
@@ -63,6 +66,7 @@ export function CartDrawer({
     setRedeemLoyalty,
     getCustomerLoyalty,
     deliveryPin,
+    locationConfirmed,
     setDeliveryPinCoords,
     settings,
     addToCart,
@@ -249,12 +253,18 @@ export function CartDrawer({
       pushToast('Please confirm your health & allergy check before placing your order.', 'error');
       return;
     }
-    if (settings.delivery_on && !deliveryPin.withinRadius) {
+    if (settings.delivery_on && (!locationConfirmed || !deliveryPin.withinRadius)) {
       vibrateWarning();
       pushToast(
-        `Drop-off pin is beyond our ${settings.max_radius_km} km delivery radius.`,
+        !locationConfirmed
+          ? 'Please confirm your delivery location first.'
+          : `Drop-off pin is beyond our ${settings.max_radius_km} km delivery radius.`,
         'error'
       );
+      if (onRequestLocationCheck) {
+        onClose();
+        onRequestLocationCheck();
+      }
       return;
     }
 
@@ -484,7 +494,7 @@ export function CartDrawer({
                               <div className="flex items-center gap-2.5 min-w-0">
                                 {item.pairedDrink.image_url ? (
                                   <img
-                                    src={item.pairedDrink.image_url}
+                                    src={resolveAssetUrl(item.pairedDrink.image_url)}
                                     alt={item.pairedDrink.name}
                                     className="w-8 h-8 rounded-lg object-cover shrink-0 bg-zinc-900"
                                   />
@@ -581,7 +591,7 @@ export function CartDrawer({
                             >
                               {drink.image_url && (
                                 <img
-                                  src={drink.image_url}
+                                  src={resolveAssetUrl(drink.image_url)}
                                   alt={drink.name}
                                   className="w-8 h-8 rounded-lg object-cover shrink-0 bg-zinc-900"
                                 />

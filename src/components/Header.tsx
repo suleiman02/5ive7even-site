@@ -7,13 +7,19 @@ import {BrandLogo} from './BrandLogo';
 
 interface HeaderProps {
   onOpenCart: () => void;
+  onOrderNow: () => void;
   activeSection: string;
   onNavigate: (sectionId: string) => void;
 }
 
 const ANNOUNCEMENT_DURATION_MS = 6000;
 
-export function Header({onOpenCart, activeSection, onNavigate}: HeaderProps) {
+export function Header({
+  onOpenCart,
+  onOrderNow,
+  activeSection,
+  onNavigate,
+}: HeaderProps) {
   const {settings, cart} = useStore();
   const [bannerVisible, setBannerVisible] = useState(false);
 
@@ -138,9 +144,17 @@ export function Header({onOpenCart, activeSection, onNavigate}: HeaderProps) {
               type="button"
               onClick={() => {
                 vibrateTap();
-                onOpenCart();
+                if (itemCount > 0) {
+                  onOpenCart();
+                } else {
+                  onOrderNow();
+                }
               }}
-              aria-label={`Open order bag (${itemCount} items)`}
+              aria-label={
+                itemCount > 0
+                  ? `Open order bag (${itemCount} items)`
+                  : 'Order now — go to menu'
+              }
               className="inline-flex items-center justify-center gap-2 min-h-[40px] px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 bg-amber-500 text-zinc-950 hover:bg-amber-400 active:scale-[0.98] transition-all duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-500"
             >
               <ShoppingBag className="w-4 h-4" />

@@ -4,6 +4,7 @@ import {Check, Minus, Plus, ShieldAlert, X} from 'lucide-react';
 import {useStore} from '../context/StoreContext';
 import {MenuItem, OptionItem} from '../types/controlSheet';
 import {formatNaira} from '../utils/geo';
+import {resolveAssetUrl} from '../utils/assets';
 import {vibrateAdd, vibrateTap, vibrateWarning} from '../utils/haptics';
 
 interface ComboCustomizerSheetProps {
@@ -354,7 +355,7 @@ export function ComboCustomizerSheet({
                           <div className="flex items-center gap-2.5 min-w-0">
                             {drink.image_url && (
                               <img
-                                src={drink.image_url}
+                                src={resolveAssetUrl(drink.image_url)}
                                 alt={drink.name}
                                 className="w-9 h-9 rounded-lg object-cover shrink-0 bg-zinc-900"
                               />

@@ -1,8 +1,19 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {motion} from 'motion/react';
-import {CupSoda, MessageCircle, Plus, RotateCcw, Tag, Wand2} from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CupSoda,
+  MapPin,
+  MessageCircle,
+  Plus,
+  RotateCcw,
+  Tag,
+  Wand2,
+} from 'lucide-react';
 import {useStore} from '../context/StoreContext';
 import {MenuItem} from '../types/controlSheet';
+import {resolveAssetUrl} from '../utils/assets';
 import {formatNaira} from '../utils/geo';
 import {vibrateAdd, vibrateTap, vibrateWarning} from '../utils/haptics';
 import {getSmartOrderSuggestions, OrderSuggestion} from '../utils/smartSuggestions';
@@ -12,12 +23,45 @@ interface MenuSectionProps {
   onSelectItem: (item: MenuItem) => void;
   onAppliedPromo?: () => void;
   onQuickReorder?: () => void;
+  onOpenLocationGate?: () => void;
+  onRequireLocation?: (action: () => void) => void;
+}
+
+function MenuCardSkeleton() {
+  return (
+    <div
+      aria-hidden="true"
+      className="rounded-2xl overflow-hidden bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08] flex flex-col justify-between animate-pulse"
+    >
+      <div>
+        <div className="aspect-[4/3] w-full bg-zinc-200 dark:bg-zinc-800/80" />
+        <div className="p-5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <div className="h-3 w-24 rounded bg-zinc-200 dark:bg-zinc-800" />
+            <div className="h-3 w-16 rounded bg-amber-500/20" />
+          </div>
+          <div className="h-5 w-3/4 rounded bg-zinc-200 dark:bg-zinc-800" />
+          <div className="space-y-1.5 pt-1">
+            <div className="h-3.5 w-full rounded bg-zinc-200/80 dark:bg-zinc-800/70" />
+            <div className="h-3.5 w-5/6 rounded bg-zinc-200/80 dark:bg-zinc-800/70" />
+          </div>
+        </div>
+      </div>
+
+      <div className="px-5 pb-5 pt-3 flex items-center justify-between gap-3 border-t border-zinc-900/[0.05] dark:border-white/[0.05]">
+        <div className="h-5 w-16 rounded bg-zinc-200 dark:bg-zinc-800" />
+        <div className="h-10 w-24 rounded-lg bg-zinc-200 dark:bg-zinc-800" />
+      </div>
+    </div>
+  );
 }
 
 export function MenuSection({
   onSelectItem,
   onAppliedPromo,
   onQuickReorder,
+  onOpenLocationGate,
+  onRequireLocation,
 }: MenuSectionProps) {
   const {
     menu,
@@ -25,6 +69,9 @@ export function MenuSection({
     orders,
     cart,
     settings,
+    deliveryPin,
+    locationConfirmed,
+    isSyncing,
     appliedPromo,
     addToCart,
     applyPromoCode,
@@ -35,6 +82,27 @@ export function MenuSection({
   const [activeCategory, setActiveCategory] = useState<string>('All');
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
   const [emailCode, setEmailCode] = useState('');
+  const [isMenuUpdating, setIsMenuUpdating] = useState(true);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setIsMenuUpdating(false), 320);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  const handleCategoryChange = (cat: string) => {
+    if (cat === activeCategory) return;
+    setActiveCategory(cat);
+    setIsMenuUpdating(true);
+    window.setTimeout(() => setIsMenuUpdating(false), 200);
+  };
+
+  const runWithLocationCheck = (action: () => void) => {
+    if (onRequireLocation) {
+      onRequireLocation(action);
+    } else {
+      action();
+    }
+  };
 
   const availableMenu = useMemo(
     () =>
@@ -173,7 +241,7 @@ export function MenuSection({
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  onClick={() => setActiveCategory(cat)}
+                  onClick={() => handleCategoryChange(cat)}
                   className={`min-h-[38px] px-4 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 transition-colors duration-150 ${
                     selected
                       ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-sm'
@@ -186,6 +254,77 @@ export function MenuSection({
             })}
           </div>
         </div>
+
+        {/* Step 1 Delivery Location Verification Banner */}
+        {settings.delivery_on && (
+          <div
+            className={`rounded-2xl p-4 border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+              locationConfirmed && !deliveryPin.withinRadius
+                ? 'bg-red-500/10 border-red-500/35'
+                : locationConfirmed && deliveryPin.withinRadius
+                  ? 'bg-emerald-500/10 border-emerald-500/30'
+                  : 'bg-amber-500/10 border-amber-500/35'
+            }`}
+          >
+            <div className="flex items-start sm:items-center gap-3 min-w-0">
+              <span
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                  locationConfirmed && !deliveryPin.withinRadius
+                    ? 'bg-red-500 text-white'
+                    : locationConfirmed && deliveryPin.withinRadius
+                      ? 'bg-emerald-500 text-zinc-950'
+                      : 'bg-amber-500 text-zinc-950'
+                }`}
+              >
+                {locationConfirmed && !deliveryPin.withinRadius ? (
+                  <AlertTriangle className="w-4 h-4" />
+                ) : locationConfirmed && deliveryPin.withinRadius ? (
+                  <CheckCircle2 className="w-4 h-4" />
+                ) : (
+                  <MapPin className="w-4 h-4" />
+                )}
+              </span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-zinc-950 dark:text-white truncate">
+                  {locationConfirmed && !deliveryPin.withinRadius
+                    ? `Outside Delivery Zone (${deliveryPin.distanceKm} km > ${settings.max_radius_km} km max)`
+                    : locationConfirmed && deliveryPin.withinRadius
+                      ? `Delivering to ${deliveryPin.address}`
+                      : 'Step 1: Track or confirm your delivery location first'}
+                </p>
+                <p className="text-[11px] text-zinc-600 dark:text-zinc-300 mt-0.5">
+                  {locationConfirmed && !deliveryPin.withinRadius
+                    ? 'Orders are blocked outside our delivery zone. Track a closer area to continue.'
+                    : locationConfirmed && deliveryPin.withinRadius && deliveryPin.zone
+                      ? `Zone ${deliveryPin.zone.zone} · ${deliveryPin.distanceKm} km away · ${formatNaira(deliveryPin.zone.fee)} delivery fee`
+                      : 'Confirm you are within Kubwa, Gwarinpa, Dakwa or nearby before placing an order.'}
+                </p>
+              </div>
+            </div>
+
+            {onOpenLocationGate && (
+              <button
+                type="button"
+                onClick={() => {
+                  vibrateTap();
+                  onOpenLocationGate();
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  locationConfirmed && !deliveryPin.withinRadius
+                    ? 'bg-red-600 text-white hover:bg-red-500'
+                    : locationConfirmed && deliveryPin.withinRadius
+                      ? 'bg-white dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/15 text-zinc-900 dark:text-white hover:border-amber-500/40'
+                      : 'bg-amber-500 text-zinc-950 hover:bg-amber-400'
+                }`}
+              >
+                <MapPin className="w-3.5 h-3.5" />
+                <span>
+                  {locationConfirmed ? 'Change Location' : 'Track My Location'}
+                </span>
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Simple 3-Step Visual Guide */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
@@ -221,7 +360,7 @@ export function MenuSection({
             </div>
             <button
               type="button"
-              onClick={handleQuickReorder}
+              onClick={() => runWithLocationCheck(handleQuickReorder)}
               className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-xl bg-amber-500 text-zinc-950 text-xs font-semibold whitespace-nowrap shrink-0 hover:bg-amber-400 active:scale-[0.98] transition-all"
             >
               <RotateCcw className="w-3.5 h-3.5" />
@@ -230,35 +369,43 @@ export function MenuSection({
           </div>
         )}
 
-        {/* Product Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
-          {filteredItems.map((item) => {
-            const hasImage = Boolean(item.image_url) && !failedImages[item.id];
-            return (
-              <motion.article
-                key={item.id}
-                whileHover={{y: -2}}
-                transition={{duration: 0.16, ease: [0.16, 1, 0.3, 1]}}
-                onClick={() => {
-                  vibrateTap();
-                  onSelectItem(item);
-                }}
-                className="group cursor-pointer rounded-2xl overflow-hidden bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08] flex flex-col justify-between transition-colors hover:border-amber-500/40"
-              >
-                <div>
-                  {/* Uniform 4:3 Image Frame */}
-                  <div className="aspect-[4/3] w-full bg-zinc-100 dark:bg-zinc-900 relative overflow-hidden">
-                    {hasImage ? (
-                      <img
-                        src={item.image_url}
-                        alt={item.name}
-                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                        referrerPolicy="no-referrer"
-                        onError={() =>
-                          setFailedImages((prev) => ({...prev, [item.id]: true}))
-                        }
-                      />
-                    ) : (
+        {/* Product Grid (with structured skeleton loading states while fetching/updating) */}
+        <div
+          aria-busy={isSyncing || isMenuUpdating}
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6"
+        >
+          {isSyncing || isMenuUpdating ? (
+            Array.from({length: 4}).map((_, idx) => (
+              <MenuCardSkeleton key={`menu-skeleton-${idx}`} />
+            ))
+          ) : (
+            filteredItems.map((item) => {
+              const hasImage = Boolean(item.image_url) && !failedImages[item.id];
+              return (
+                <motion.article
+                  key={item.id}
+                  whileHover={{y: -2}}
+                  transition={{duration: 0.16, ease: [0.16, 1, 0.3, 1]}}
+                  onClick={() => {
+                    vibrateTap();
+                    runWithLocationCheck(() => onSelectItem(item));
+                  }}
+                  className="group cursor-pointer rounded-2xl overflow-hidden bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08] flex flex-col justify-between transition-colors hover:border-amber-500/40"
+                >
+                  <div>
+                    {/* Uniform 4:3 Image Frame */}
+                    <div className="aspect-[4/3] w-full bg-zinc-100 dark:bg-zinc-900 relative overflow-hidden">
+                      {hasImage ? (
+                        <img
+                          src={resolveAssetUrl(item.image_url)}
+                          alt={item.name}
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setFailedImages((prev) => ({...prev, [item.id]: true}))
+                          }
+                        />
+                      ) : (
                       <div className="w-full h-full flex flex-col items-center justify-center p-6 bg-gradient-to-br from-zinc-900 via-zinc-950 to-amber-950/40">
                         {item.category === 'Drinks' ? (
                           <CupSoda className="w-8 h-8 text-amber-400 mb-2.5" />
@@ -311,10 +458,10 @@ export function MenuSection({
                     onClick={(e) => {
                       e.stopPropagation();
                       if (item.category === 'Drinks' && item.options.length === 0) {
-                        handleQuickAddDrink(item);
+                        runWithLocationCheck(() => handleQuickAddDrink(item));
                       } else {
                         vibrateTap();
-                        onSelectItem(item);
+                        runWithLocationCheck(() => onSelectItem(item));
                       }
                     }}
                     className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 bg-zinc-900 text-white dark:bg-zinc-800 dark:text-zinc-100 group-hover:bg-amber-500 group-hover:text-zinc-950 transition-colors duration-150"
@@ -324,8 +471,9 @@ export function MenuSection({
                   </button>
                 </div>
               </motion.article>
-            );
-          })}
+              );
+            })
+          )}
         </div>
 
         {/* Smart Order Suggestions */}
@@ -370,7 +518,7 @@ export function MenuSection({
                     <button
                       type="button"
                       disabled={!settings.orders_open}
-                      onClick={() => handleAddSuggestion(s)}
+                      onClick={() => runWithLocationCheck(() => handleAddSuggestion(s))}
                       className="inline-flex items-center gap-1 min-h-[36px] px-3 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 bg-zinc-900 dark:bg-zinc-800 text-white hover:bg-amber-500 hover:text-zinc-950 disabled:opacity-50 transition-colors"
                     >
                       <Plus className="w-3.5 h-3.5" />

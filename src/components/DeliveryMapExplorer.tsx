@@ -12,11 +12,19 @@ import {
   useMap,
   useMapsLibrary,
 } from '@vis.gl/react-google-maps';
-import {Crosshair, ExternalLink, MapPin, Navigation, Search} from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Crosshair,
+  ExternalLink,
+  MapPin,
+  Navigation,
+  Search,
+} from 'lucide-react';
 import {useStore} from '../context/StoreContext';
 import {useMapsAvailability} from './MapsProvider';
 import {buildGoogleMapsSearchLink, formatNaira} from '../utils/geo';
-import {vibrateTap} from '../utils/haptics';
+import {vibrateTap, vibrateWarning} from '../utils/haptics';
 
 function usePlaceAutocompleteSuggestions(
   inputString: string,
@@ -379,8 +387,15 @@ const ABUJA_QUICK_AREAS = [
 ];
 
 export function DeliveryMapExplorer({onStartOrder}: {onStartOrder?: () => void}) {
-  const {deliveryZones, settings, deliveryPin, setDeliveryPinCoords, pushToast} =
-    useStore();
+  const {
+    deliveryZones,
+    settings,
+    deliveryPin,
+    locationConfirmed,
+    setDeliveryPinCoords,
+    confirmDeliveryLocation,
+    pushToast,
+  } = useStore();
   const {hasMapsKey} = useMapsAvailability();
   const [locating, setLocating] = useState(false);
 
@@ -482,11 +497,32 @@ export function DeliveryMapExplorer({onStartOrder}: {onStartOrder?: () => void})
               </div>
 
               {/* Active Pin Readout */}
-              <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-900/80 border border-zinc-900/[0.06] dark:border-white/[0.08] space-y-2.5">
+              <div
+                className={`p-4 rounded-xl border space-y-2.5 ${
+                  !deliveryPin.withinRadius
+                    ? 'bg-red-500/10 border-red-500/30'
+                    : locationConfirmed
+                      ? 'bg-emerald-500/10 border-emerald-500/30'
+                      : 'bg-zinc-50 dark:bg-zinc-900/80 border-zinc-900/[0.06] dark:border-white/[0.08]'
+                }`}
+              >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                      Selected Drop-off
+                    <p className="text-xs font-medium flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300">
+                      {!deliveryPin.withinRadius ? (
+                        <AlertTriangle className="w-3.5 h-3.5 text-red-500 shrink-0" />
+                      ) : locationConfirmed ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      ) : (
+                        <MapPin className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      )}
+                      <span>
+                        {!deliveryPin.withinRadius
+                          ? 'Outside Delivery Zone'
+                          : locationConfirmed
+                            ? 'Location Confirmed'
+                            : 'Tap GPS, area, or map pin'}
+                      </span>
                     </p>
                     <p className="text-sm font-semibold text-zinc-950 dark:text-white truncate mt-0.5">
                       {deliveryPin.address}
@@ -578,12 +614,28 @@ export function DeliveryMapExplorer({onStartOrder}: {onStartOrder?: () => void})
                 <button
                   type="button"
                   onClick={() => {
+                    if (!deliveryPin.withinRadius) {
+                      vibrateWarning();
+                      pushToast(
+                        `Location is outside our ${settings.max_radius_km} km delivery zone. Move pin closer first.`,
+                        'error'
+                      );
+                      return;
+                    }
                     vibrateTap();
+                    confirmDeliveryLocation();
+                    pushToast('Delivery location confirmed!', 'success');
                     onStartOrder();
                   }}
-                  className="w-full min-h-[44px] mt-2 rounded-xl bg-zinc-900 dark:bg-zinc-800 text-white text-xs font-semibold hover:bg-amber-500 hover:text-zinc-950 transition-colors"
+                  className={`w-full min-h-[44px] mt-2 rounded-xl text-xs font-semibold transition-colors ${
+                    deliveryPin.withinRadius
+                      ? 'bg-amber-500 text-zinc-950 hover:bg-amber-400'
+                      : 'bg-zinc-900 dark:bg-zinc-800 text-zinc-400 cursor-not-allowed'
+                  }`}
                 >
-                  Apply Pin to My Order
+                  {deliveryPin.withinRadius
+                    ? 'Confirm Location & Start Ordering'
+                    : 'Move Pin Inside Delivery Zone'}
                 </button>
               )}
             </div>

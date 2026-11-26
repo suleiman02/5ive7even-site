@@ -4,6 +4,7 @@ import {ArrowRight, ChevronLeft, ChevronRight, MapPin, MessageCircle} from 'luci
 import {useStore} from '../context/StoreContext';
 import {vibrateTap} from '../utils/haptics';
 import {buildWhatsAppQuickOrderUrl} from '../utils/whatsapp';
+import {resolveAssetUrl} from '../utils/assets';
 import {BrandLogo} from './BrandLogo';
 
 interface HeroSectionProps {
@@ -151,7 +152,7 @@ export function HeroSection({onOrderClick, onZonesClick}: HeroSectionProps) {
                 >
                   {!imgFailed[slideIdx] ? (
                     <img
-                      src={activeSlide.src}
+                      src={resolveAssetUrl(activeSlide.src)}
                       alt={activeSlide.title}
                       className="w-full h-full object-cover"
                       referrerPolicy="no-referrer"

@@ -70,6 +70,7 @@ interface StoreContextValue {
   activeCustomerPhone: string;
   redeemLoyalty: boolean;
   deliveryPin: DeliveryPin;
+  locationConfirmed: boolean;
   theme: 'dark' | 'light';
   isSyncing: boolean;
   toasts: ToastMessage[];
@@ -94,6 +95,7 @@ interface StoreContextValue {
     address?: string,
     durationText?: string
   ) => DeliveryPin;
+  confirmDeliveryLocation: () => void;
   placeOrder: (input: {
     customer_name: string;
     phone: string;
@@ -318,6 +320,14 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
   const [isSyncing, setIsSyncing] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
+  const [locationConfirmed, setLocationConfirmed] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem('5ive7even_loc_confirmed') === '1';
+    } catch {
+      return false;
+    }
+  });
+
   const [deliveryPin, setDeliveryPin] = useState<DeliveryPin>(() => {
     const dist = 1.4;
     const {zone, withinRadius} = resolveDeliveryZone(
@@ -438,6 +448,15 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
     [customers, orders, settings.loyalty_enabled]
   );
 
+  const confirmDeliveryLocation = useCallback(() => {
+    setLocationConfirmed(true);
+    try {
+      sessionStorage.setItem('5ive7even_loc_confirmed', '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
   const setDeliveryPinCoords = useCallback(
     (lat: number, lng: number, address?: string, durationText?: string): DeliveryPin => {
       const distanceKm = haversineKm(
@@ -461,6 +480,15 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
         durationText,
       };
       setDeliveryPin(next);
+      // Only mark confirmed automatically when it's an active pin update rather than route-duration enrichment
+      if (durationText === undefined) {
+        setLocationConfirmed(true);
+        try {
+          sessionStorage.setItem('5ive7even_loc_confirmed', '1');
+        } catch {
+          // ignore storage errors
+        }
+      }
       return next;
     },
     [settings.kitchen_lat, settings.kitchen_lng, settings.max_radius_km, deliveryZones]
@@ -1361,6 +1389,7 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
         activeCustomerPhone,
         redeemLoyalty,
         deliveryPin,
+        locationConfirmed,
         theme,
         isSyncing,
         toasts,
@@ -1380,6 +1409,7 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
         applyPromoCode,
         removePromoCode,
         setDeliveryPinCoords,
+        confirmDeliveryLocation,
         placeOrder,
         submitReview,
         updateOrderStatus,

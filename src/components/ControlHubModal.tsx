@@ -29,6 +29,7 @@ import {
 } from '../types/controlSheet';
 import {formatNaira, todayIsoDate} from '../utils/geo';
 import {processUploadedMenuImage} from '../utils/imageUpload';
+import {resolveAssetUrl} from '../utils/assets';
 
 interface ControlHubModalProps {
   open: boolean;
@@ -1403,7 +1404,7 @@ export function ControlHubModal({
                             >
                               {item.image_url ? (
                                 <img
-                                  src={item.image_url}
+                                  src={resolveAssetUrl(item.image_url)}
                                   alt={item.name}
                                   className="w-full h-full object-cover"
                                 />

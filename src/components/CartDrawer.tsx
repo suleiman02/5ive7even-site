@@ -831,9 +831,9 @@ export function CartDrawer({
                     </div>
                     <div className="flex items-center gap-1.5">
                       {[
+                        {label: 'Dakwa', addr: 'Sunday Adewusi Estate, Dakwa', lat: 9.1185203, lng: 7.2415601},
+                        {label: 'Dei-Dei', addr: 'Dei-Dei, Abuja', lat: 9.1108, lng: 7.2832},
                         {label: 'Kubwa', addr: 'Kubwa Central, Abuja', lat: 9.1536, lng: 7.3269},
-                        {label: 'Gwarinpa', addr: 'Gwarinpa Estate, Abuja', lat: 9.1099, lng: 7.4042},
-                        {label: 'Dakwa', addr: 'Dakwa, Abuja', lat: 9.1375, lng: 7.2695},
                       ].map((area) => {
                         const active = deliveryPin.address.toLowerCase().includes(area.label.toLowerCase());
                         return (
@@ -845,9 +845,10 @@ export function CartDrawer({
                               setDeliveryPinCoords(area.lat, area.lng, area.addr);
                               if (
                                 !address.trim() ||
-                                address === 'Kubwa Central, Abuja' ||
-                                address === 'Gwarinpa Estate, Abuja' ||
-                                address === 'Dakwa, Abuja'
+                                address === 'Sunday Adewusi Estate, Dakwa' ||
+                                address === 'Sunday Adewusi Housing Estate, Dakwa' ||
+                                address === 'Dei-Dei, Abuja' ||
+                                address === 'Kubwa Central, Abuja'
                               ) {
                                 setAddress(area.addr);
                               }
@@ -869,7 +870,7 @@ export function CartDrawer({
                       required
                       value={address || deliveryPin.address}
                       onChange={(e) => setAddress(e.target.value)}
-                      placeholder="House no, Street, Kubwa / Gwarinpa / Dakwa"
+                      placeholder="House no, Street, Dakwa / Dei-Dei / Kubwa"
                       className="w-full min-h-[42px] px-3.5 rounded-xl text-sm bg-white dark:bg-[#17171B] border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white focus:border-amber-500 focus:outline-none"
                     />
                   </div>

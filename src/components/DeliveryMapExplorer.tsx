@@ -914,7 +914,7 @@ export function DeliveryMapExplorer({onStartOrder}: {onStartOrder?: () => void})
 
                 {!deliveryPin.withinRadius && (
                   <p className="text-xs text-red-500 font-medium pt-1">
-                    Beyond {settings.max_radius_km} km delivery radius. Move pin closer to Kubwa, Gwarinpa, or Dakwa or chat on WhatsApp.
+                    Beyond {settings.max_radius_km} km delivery radius. Move pin closer to {settings.service_areas} or chat on WhatsApp.
                   </p>
                 )}
                 {deliveryPin.durationText && deliveryPin.withinRadius && (

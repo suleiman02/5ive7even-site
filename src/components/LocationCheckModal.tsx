@@ -473,7 +473,7 @@ export function LocationCheckModal({
 
               {!deliveryPin.withinRadius && (
                 <p className="text-[11px] text-red-600 dark:text-red-300 leading-relaxed pt-1">
-                  We currently deliver within {settings.max_radius_km} km of our Kubwa kitchen (Kubwa, Gwarinpa, Dakwa &amp; nearby). Pick a closer spot or message us on WhatsApp for special requests.
+                  We currently deliver within {settings.max_radius_km} km of our Dakwa kitchen ({settings.service_areas}). Pick a closer spot or message us on WhatsApp for special requests.
                 </p>
               )}
             </div>

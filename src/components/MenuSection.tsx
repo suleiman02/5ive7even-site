@@ -306,7 +306,7 @@ export function MenuSection({
                     ? 'Orders are blocked outside our delivery zone. Track a closer area to continue.'
                     : locationConfirmed && deliveryPin.withinRadius && deliveryPin.zone
                       ? `Zone ${deliveryPin.zone.zone} · ${deliveryPin.distanceKm} km away · ${formatNaira(deliveryPin.zone.fee)} delivery fee`
-                      : 'Confirm you are within Kubwa, Gwarinpa, Dakwa or nearby before placing an order.'}
+                      : `Confirm you are within ${settings.service_areas} before placing an order.`}
                 </p>
               </div>
             </div>

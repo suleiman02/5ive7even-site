@@ -54,27 +54,29 @@ export function resolveDeliveryZone(
 }
 
 export const ABUJA_QUICK_AREAS = [
+  {label: 'Sunday Adewusi, Dakwa', lat: 9.1185203, lng: 7.2415601},
+  {label: 'Dakwa Market', lat: 9.1375, lng: 7.2695},
+  {label: 'Dei-Dei', lat: 9.1108, lng: 7.2832},
+  {label: 'Zuba', lat: 9.0992, lng: 7.1972},
   {label: 'Kubwa Central', lat: 9.1536, lng: 7.3269},
-  {label: 'Gwarinpa Estate', lat: 9.1099, lng: 7.4042},
-  {label: 'Dakwa', lat: 9.1375, lng: 7.2695},
-  {label: 'Dawaki', lat: 9.1241, lng: 7.3728},
-  {label: 'Dutse Alhaji', lat: 9.1462, lng: 7.3592},
 ] as const;
 
 export const ABUJA_SEARCH_PLACES = [
+  {label: 'Dakwa · Sunday Adewusi Housing Estate', area: 'Dakwa', lat: 9.1185203, lng: 7.2415601},
+  {label: 'Dakwa · Market & Zuba Corridor', area: 'Dakwa', lat: 9.1375, lng: 7.2695},
+  {label: 'Dei-Dei · Building Materials / Junction', area: 'Dei-Dei', lat: 9.1108, lng: 7.2832},
+  {label: 'Zuba · Zuba Junction / Fruit Market', area: 'Zuba', lat: 9.0992, lng: 7.1972},
   {label: 'Kubwa Central · F01 / Phase 4', area: 'Kubwa', lat: 9.1536, lng: 7.3269},
   {label: 'Kubwa · Arab Road / Phase 2', area: 'Kubwa', lat: 9.1604, lng: 7.3198},
   {label: 'Kubwa · PW / NYSC Junction', area: 'Kubwa', lat: 9.1565, lng: 7.3432},
   {label: 'Kubwa · Byazhin / Across', area: 'Kubwa', lat: 9.1705, lng: 7.3348},
   {label: 'Kubwa · Hamza Abdullahi Way (Phase 3)', area: 'Kubwa', lat: 9.1489, lng: 7.3235},
+  {label: 'Dutse Alhaji · Sokale / Baupma', area: 'Dutse Alhaji', lat: 9.1462, lng: 7.3592},
+  {label: 'Dawaki · News Engineering / Hillside', area: 'Dawaki', lat: 9.1241, lng: 7.3728},
   {label: 'Gwarinpa · 1st / 2nd Avenue', area: 'Gwarinpa', lat: 9.1099, lng: 7.4042},
   {label: 'Gwarinpa · 3rd Avenue / Setraco', area: 'Gwarinpa', lat: 9.1152, lng: 7.3924},
   {label: 'Gwarinpa · 6th / 7th Avenue', area: 'Gwarinpa', lat: 9.1021, lng: 7.3885},
   {label: 'Gwarinpa · Citec / Charly Boy', area: 'Gwarinpa', lat: 9.1186, lng: 7.4105},
-  {label: 'Dakwa · Market & Zuba Corridor', area: 'Dakwa', lat: 9.1375, lng: 7.2695},
-  {label: 'Dei-Dei · Building Materials / Junction', area: 'Dei-Dei', lat: 9.1108, lng: 7.2832},
-  {label: 'Dawaki · News Engineering / Hillside', area: 'Dawaki', lat: 9.1241, lng: 7.3728},
-  {label: 'Dutse Alhaji · Sokale / Baupma', area: 'Dutse Alhaji', lat: 9.1462, lng: 7.3592},
   {label: 'Katampe Extension · Diplomatic Drive', area: 'Katampe', lat: 9.1072, lng: 7.4608},
   {label: 'Life Camp · Berger / Gwarinpa Link', area: 'Life Camp', lat: 9.0858, lng: 7.3955},
   {label: 'Bwari · Town / Law School Road', area: 'Bwari', lat: 9.2825, lng: 7.3788},

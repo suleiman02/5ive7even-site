@@ -262,6 +262,19 @@ function loadPersistedState(): PersistedData {
         mergedSettings.announcement_banner = SEED_SETTINGS.announcement_banner;
         localStorage.setItem('5ive7even_ann_migrated_v1', '1');
       }
+      if (!localStorage.getItem('5ive7even_kitchen_dakwa_v1')) {
+        if (
+          Math.abs((mergedSettings.kitchen_lat ?? 0) - 9.15) < 0.005 &&
+          Math.abs((mergedSettings.kitchen_lng ?? 0) - 7.33) < 0.005
+        ) {
+          mergedSettings.kitchen_lat = SEED_SETTINGS.kitchen_lat;
+          mergedSettings.kitchen_lng = SEED_SETTINGS.kitchen_lng;
+        }
+        if (mergedSettings.service_areas === 'Kubwa, Gwarinpa, Dakwa and nearby') {
+          mergedSettings.service_areas = SEED_SETTINGS.service_areas;
+        }
+        localStorage.setItem('5ive7even_kitchen_dakwa_v1', '1');
+      }
       return {
         menu: migratedMenu,
         options: cleanOptions,
@@ -329,7 +342,7 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
   });
 
   const [deliveryPin, setDeliveryPin] = useState<DeliveryPin>(() => {
-    const dist = 1.4;
+    const dist = 0;
     const {zone, withinRadius} = resolveDeliveryZone(
       dist,
       initial.deliveryZones,
@@ -338,7 +351,7 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
     return {
       lat: initial.settings.kitchen_lat,
       lng: initial.settings.kitchen_lng,
-      address: 'Kubwa Central, Abuja',
+      address: 'Sunday Adewusi Housing Estate, Dakwa',
       distanceKm: dist,
       zone,
       withinRadius,

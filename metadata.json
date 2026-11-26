@@ -1,0 +1,6 @@
+{
+  "name": "5ive7even",
+  "description": "Hot, fresh and signature combos — crispy golden fries, sweet fried yam, and signature dips delivered across Kubwa, Gwarinpa, Dakwa, and nearby.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,531 @@
+import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import express from 'express';
+import type {Request, Response} from 'express';
+import {GoogleGenAI, ThinkingLevel, Type} from '@google/genai';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const RATE_WINDOW_MS = 5 * 60 * 1000;
+const MAX_AUTH_ATTEMPTS = 12;
+const CHAT_WINDOW_MS = 60 * 1000;
+const MAX_CHAT_REQUESTS = 25;
+
+interface ClaimedAdmin {
+  username: string;
+  salt: string;
+  hash: string;
+}
+
+interface AdminSession {
+  username: string;
+  expiresAt: number;
+}
+
+interface RateEntry {
+  count: number;
+  resetAt: number;
+}
+
+let claimedAdmin: ClaimedAdmin | null = null;
+const activeSessions = new Map<string, AdminSession>();
+const authAttempts = new Map<string, RateEntry>();
+const chatAttempts = new Map<string, RateEntry>();
+
+function sha256Digest(value: string): Buffer {
+  return crypto.createHash('sha256').update(value, 'utf8').digest();
+}
+
+function timingSafeEqualString(a: string, b: string): boolean {
+  return crypto.timingSafeEqual(sha256Digest(a), sha256Digest(b));
+}
+
+function hashPassword(password: string, salt: string): Buffer {
+  return crypto.scryptSync(password, salt, 64);
+}
+
+function getEnvAdminCredentials(): {username: string; password: string} | null {
+  const password = (process.env.ADMIN_PASSWORD || '').trim();
+  if (!password) return null;
+  const username = (process.env.ADMIN_USERNAME || '').trim();
+  return {username, password};
+}
+
+function extractBearerToken(req: Request): string | null {
+  const header = req.headers.authorization;
+  if (!header || !header.startsWith('Bearer ')) return null;
+  const token = header.slice('Bearer '.length).trim();
+  return token || null;
+}
+
+function getValidSession(req: Request): AdminSession | null {
+  const token = extractBearerToken(req);
+  if (!token) return null;
+  const session = activeSessions.get(token);
+  if (!session) return null;
+  if (Date.now() > session.expiresAt) {
+    activeSessions.delete(token);
+    return null;
+  }
+  return session;
+}
+
+function issueSessionToken(username: string): string {
+  const token = crypto.randomBytes(32).toString('hex');
+  activeSessions.set(token, {
+    username,
+    expiresAt: Date.now() + SESSION_TTL_MS,
+  });
+  return token;
+}
+
+function checkRateLimit(clientKey: string): boolean {
+  const now = Date.now();
+  const entry = authAttempts.get(clientKey);
+  if (!entry || now > entry.resetAt) {
+    authAttempts.set(clientKey, {count: 1, resetAt: now + RATE_WINDOW_MS});
+    return true;
+  }
+  if (entry.count >= MAX_AUTH_ATTEMPTS) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+function checkChatRateLimit(clientKey: string): boolean {
+  const now = Date.now();
+  const entry = chatAttempts.get(clientKey);
+  if (!entry || now > entry.resetAt) {
+    chatAttempts.set(clientKey, {count: 1, resetAt: now + CHAT_WINDOW_MS});
+    return true;
+  }
+  if (entry.count >= MAX_CHAT_REQUESTS) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {headers: {'User-Agent': 'aistudio-build'}},
+  });
+}
+
+function buildStoreContextSummary(raw: unknown): string {
+  if (!raw || typeof raw !== 'object') return 'Standard 5ive7even Abuja store settings.';
+  const ctx = raw as Record<string, unknown>;
+  const safeStr = (val: unknown, max = 160): string =>
+    typeof val === 'string' ? val.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+  const safeNum = (val: unknown, fallback = 0): number =>
+    typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+  const safeBool = (val: unknown): string => (val === true ? 'Yes' : 'No');
+
+  const menuLines: string[] = [];
+  if (Array.isArray(ctx.menu)) {
+    ctx.menu.slice(0, 16).forEach((item) => {
+      if (item && typeof item === 'object') {
+        const m = item as Record<string, unknown>;
+        const name = safeStr(m.name, 50);
+        const cat = safeStr(m.category, 30);
+        const price = safeNum(m.price, 0);
+        const avail = m.available === true ? 'Available' : 'Sold out';
+        if (name) menuLines.push(`- [${cat}] ${name}: NGN ${price} (${avail})`);
+      }
+    });
+  }
+
+  const zoneLines: string[] = [];
+  if (Array.isArray(ctx.zones)) {
+    ctx.zones.slice(0, 8).forEach((z) => {
+      if (z && typeof z === 'object') {
+        const zr = z as Record<string, unknown>;
+        zoneLines.push(
+          `- Zone ${safeNum(zr.zone, 1)} (${safeNum(zr.min_km, 0)}-${safeNum(zr.max_km, 0)} km, ${safeStr(zr.label, 40)}): NGN ${safeNum(zr.fee, 0)}`
+        );
+      }
+    });
+  }
+
+  return [
+    `Business: ${safeStr(ctx.businessName, 40) || '5ive7even'}`,
+    `Service Areas: ${safeStr(ctx.serviceAreas, 100) || 'Kubwa, Gwarinpa, Dakwa and nearby'}`,
+    `Opening Hours: ${safeStr(ctx.openingHours, 80) || 'Mon - Sun, 8:00 AM - 8:00 PM'}`,
+    `Orders Open: ${safeBool(ctx.ordersOpen)} | Delivery Active: ${safeBool(ctx.deliveryOn)} | Max Radius: ${safeNum(ctx.maxRadiusKm, 12)} km`,
+    `Discounts Enabled: ${safeBool(ctx.discountsEnabled)} | 7-Order Loyalty Enabled: ${safeBool(ctx.loyaltyEnabled)}`,
+    `Kitchen Queue: ${safeStr(ctx.kitchenLoadStatus, 30) || 'Steady'} (~${safeNum(ctx.kitchenPrepMinutes, 15)} mins prep)`,
+    `Paystack Checkout Link Configured: ${safeBool(ctx.hasPaystackLink)}`,
+    `Bag Item Count: ${safeNum(ctx.cartCount, 0)} | Bag Has Required Drink: ${safeBool(ctx.cartHasDrink)}`,
+    menuLines.length > 0 ? `Live Menu:\n${menuLines.join('\n')}` : '',
+    zoneLines.length > 0 ? `Delivery Zones:\n${zoneLines.join('\n')}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+async function startServer() {
+  const app = express();
+  app.set('trust proxy', 1);
+  app.use(express.json({limit: '64kb'}));
+
+  app.get('/api/admin/status', (req: Request, res: Response) => {
+    const envCreds = getEnvAdminCredentials();
+    const session = getValidSession(req);
+    const mode = envCreds ? 'env' : claimedAdmin ? 'claimed' : 'setup';
+    res.json({
+      configured: mode !== 'setup',
+      mode,
+      authenticated: Boolean(session),
+      username: session?.username ?? null,
+    });
+  });
+
+  app.post('/api/admin/claim', (req: Request, res: Response) => {
+    const envCreds = getEnvAdminCredentials();
+    if (envCreds || claimedAdmin) {
+      res.status(409).json({
+        error: 'Admin credentials are already configured. Sign in instead.',
+      });
+      return;
+    }
+
+    const rawUsername =
+      typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const rawPassword =
+      typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (rawUsername.length < 3 || rawUsername.length > 50) {
+      res.status(400).json({error: 'Username must be between 3 and 50 characters.'});
+      return;
+    }
+    if (rawPassword.length < 8 || rawPassword.length > 128) {
+      res.status(400).json({error: 'Password must be between 8 and 128 characters.'});
+      return;
+    }
+
+    const salt = crypto.randomBytes(16).toString('hex');
+    const hash = hashPassword(rawPassword, salt).toString('hex');
+    claimedAdmin = {
+      username: rawUsername,
+      salt,
+      hash,
+    };
+
+    const token = issueSessionToken(rawUsername);
+    res.status(201).json({token, username: rawUsername});
+  });
+
+  app.post('/api/admin/login', (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Too many sign-in attempts. Please wait a few minutes and try again.',
+      });
+      return;
+    }
+
+    const rawUsername =
+      typeof req.body?.username === 'string' ? req.body.username.trim() : '';
+    const rawPassword =
+      typeof req.body?.password === 'string' ? req.body.password : '';
+
+    if (!rawUsername || !rawPassword) {
+      res.status(400).json({error: 'Username and password are required.'});
+      return;
+    }
+
+    const envCreds = getEnvAdminCredentials();
+    if (envCreds) {
+      const userMatches = envCreds.username
+        ? timingSafeEqualString(rawUsername, envCreds.username)
+        : rawUsername.length >= 3;
+      const passMatches = timingSafeEqualString(rawPassword, envCreds.password);
+      if (!userMatches || !passMatches) {
+        res.status(401).json({error: 'Invalid username or password.'});
+        return;
+      }
+      const token = issueSessionToken(envCreds.username || rawUsername);
+      res.json({token, username: envCreds.username || rawUsername});
+      return;
+    }
+
+    if (!claimedAdmin) {
+      res.status(409).json({
+        error: 'Admin account is not set up yet. Complete initial setup first.',
+      });
+      return;
+    }
+
+    const userMatches = timingSafeEqualString(rawUsername, claimedAdmin.username);
+    const derived = hashPassword(rawPassword, claimedAdmin.salt);
+    const storedHash = Buffer.from(claimedAdmin.hash, 'hex');
+    const passMatches =
+      derived.length === storedHash.length &&
+      crypto.timingSafeEqual(derived, storedHash);
+
+    if (!userMatches || !passMatches) {
+      res.status(401).json({error: 'Invalid username or password.'});
+      return;
+    }
+
+    const token = issueSessionToken(claimedAdmin.username);
+    res.json({token, username: claimedAdmin.username});
+  });
+
+  app.get('/api/admin/verify', (req: Request, res: Response) => {
+    const session = getValidSession(req);
+    if (!session) {
+      res.status(401).json({error: 'Unauthorized'});
+      return;
+    }
+    res.json({ok: true, username: session.username});
+  });
+
+  app.post('/api/admin/logout', (req: Request, res: Response) => {
+    const token = extractBearerToken(req);
+    if (token) {
+      activeSessions.delete(token);
+    }
+    res.json({ok: true});
+  });
+
+  app.post('/api/chat', async (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkChatRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Too many chat messages right now. Please wait a moment and try again.',
+      });
+      return;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error:
+          'Live chat assistant is currently unavailable. Try the 5-Step Site Tutorial or reach us on WhatsApp.',
+      });
+      return;
+    }
+
+    const rawMessage =
+      typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    if (!rawMessage || rawMessage.length > 1000) {
+      res.status(400).json({
+        error: 'Please enter a short question (1 to 1000 characters).',
+      });
+      return;
+    }
+
+    const rawHistory = Array.isArray(req.body?.history) ? req.body.history : [];
+    const safeHistory = rawHistory
+      .slice(-10)
+      .filter(
+        (turn: unknown): turn is {role: 'user' | 'model'; text: string} =>
+          Boolean(
+            turn &&
+              typeof turn === 'object' &&
+              ((turn as {role?: unknown}).role === 'user' ||
+                (turn as {role?: unknown}).role === 'model') &&
+              typeof (turn as {text?: unknown}).text === 'string' &&
+              (turn as {text: string}).text.trim().length > 0
+          )
+      )
+      .map((turn: {role: 'user' | 'model'; text: string}) => ({
+        role: turn.role,
+        parts: [{text: turn.text.trim().slice(0, 800)}],
+      }));
+
+    const storeSummary = buildStoreContextSummary(req.body?.storeContext);
+
+    const systemInstruction = [
+      'You are the friendly customer support & navigation assistant for 5ive7even (Kubwa, Gwarinpa, Dakwa - Abuja food kitchen).',
+      'Keep replies concise, accurate, warm, and easy to skim (2-5 short sentences or crisp bullets). Use Naira (₦) for prices.',
+      'Core ordering & site rules:',
+      '- Combos: Small Combo (Fries OR Yam), Medium & Large Combos (Fries, Sweet Yam, OR Fries & Yam Mix).',
+      '- Dips: 7even Cream, 7even Red, 7even Fire. Keep dip descriptions simple — NEVER invent or reveal exact secret ingredients or recipes.',
+      '- Required Drink Rule: 1 drink (Small Fanta, Small Coke, Small Sprite, or Bottled Water) is required per order. When paired, food + drink stay unified as 1 order in the Bag.',
+      '- Delivery Zones: Kubwa, Gwarinpa, Dakwa and nearby within max delivery radius (default 12 km across Zones 1-4). Users can search their street, click Use My Location, or drag the pin on the Delivery Zones map.',
+      '- Checkout & Payment Redirect: Health/allergy confirmation checkbox is required before checkout. Confirming an order creates Order #57-XXXX and redirects to the Paystack Payment Page; after paying, customers send their transaction receipt & order number on WhatsApp.',
+      '- Loyalty & Promos: Customers earn 1 loyalty stamp & points once an order is Delivered (7 stamps or 500 pts = ₦1,000 reward). Email discount codes go in the Bag discount bar.',
+      '- Navigation & Tutorial: You can suggest clicking action buttons to jump to sections (#home, #menu, #zones, #track, #reviews), open the Bag, open the interactive 5-step Site Tutorial, or message WhatsApp directly.',
+      '- Troubleshooting Common Errors:',
+      '  * "1 drink is required for each order": Pick a drink inside the Combo customizer or in the Required Drink box inside Your Bag.',
+      '  * "Please confirm your health & allergy check": Scroll down inside Checkout and tick the Required allergy/dietary confirmation box.',
+      '  * "Drop-off pin is beyond our 12 km delivery radius": Open the Delivery Zones map, search an address in Kubwa, Gwarinpa, or Dakwa, or drag the pin closer.',
+      '  * "Orders are currently paused": Kitchen is temporarily closed/paused; check opening hours or tap WhatsApp to ask when batches resume.',
+      '  * "Discount codes are currently disabled" / "Code not recognized": Check code spelling from your email newsletter or check if promos are active.',
+      '  * Map/GPS location permission denied: Type your estate or street name into the Delivery Zones address search bar instead of GPS.',
+      '- STRICT PRIVACY RULE: Never mention, reveal, or give hints about any hidden admin search keywords, admin login screens, or internal management dashboards. If asked about staff/admin access, state that customer support only helps with customer ordering and delivery.',
+      '',
+      'LIVE STORE SNAPSHOT:',
+      storeSummary,
+    ].join('\n');
+
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        reply: {
+          type: Type.STRING,
+          description:
+            'Helpful, friendly customer response answering the question, navigation request, or error fix.',
+        },
+        actions: {
+          type: Type.ARRAY,
+          description:
+            'Up to 3 helpful clickable quick-action buttons relevant to this reply.',
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              label: {
+                type: Type.STRING,
+                description: 'Short button label, 2-4 words.',
+              },
+              type: {
+                type: Type.STRING,
+                enum: ['navigate', 'open_cart', 'open_tutorial', 'whatsapp'],
+              },
+              target: {
+                type: Type.STRING,
+                description:
+                  'For navigate: home, menu, zones, track, or reviews. Empty string for other action types.',
+              },
+            },
+            required: ['label', 'type', 'target'],
+          },
+        },
+      },
+      required: ['reply', 'actions'],
+    };
+
+    const callModel = async (model: string, withThinking: boolean) =>
+      ai.models.generateContent({
+        model,
+        contents: [
+          ...safeHistory,
+          {role: 'user', parts: [{text: rawMessage}]},
+        ],
+        config: {
+          systemInstruction,
+          ...(withThinking ? {thinkingConfig: {thinkingLevel: ThinkingLevel.LOW}} : {}),
+          responseMimeType: 'application/json',
+          responseSchema,
+        },
+      });
+
+    try {
+      let response;
+      try {
+        response = await callModel('gemini-4-hydrogen', true);
+      } catch (primaryErr: unknown) {
+        const primaryStatus =
+          primaryErr && typeof primaryErr === 'object' && 'status' in primaryErr
+            ? Number((primaryErr as {status?: unknown}).status)
+            : 500;
+        if (primaryStatus === 503 || primaryStatus === 429 || primaryStatus === 404) {
+          response = await callModel('gemini-3.1-flash-lite', false);
+        } else {
+          throw primaryErr;
+        }
+      }
+
+      const rawText = (response.text || '').trim();
+      if (!rawText) {
+        res.status(502).json({
+          error: 'Assistant returned an empty response. Please try again.',
+        });
+        return;
+      }
+
+      let parsed: {reply?: string; actions?: unknown[]};
+      try {
+        parsed = JSON.parse(rawText) as {reply?: string; actions?: unknown[]};
+      } catch {
+        parsed = {reply: rawText, actions: []};
+      }
+
+      const validTargets = new Set(['home', 'menu', 'zones', 'track', 'reviews']);
+      const validTypes = new Set(['navigate', 'open_cart', 'open_tutorial', 'whatsapp']);
+      const cleanActions = Array.isArray(parsed.actions)
+        ? parsed.actions
+            .slice(0, 3)
+            .filter((a): a is {label: string; type: string; target: string} => {
+              if (!a || typeof a !== 'object') return false;
+              const obj = a as Record<string, unknown>;
+              if (typeof obj.label !== 'string' || !obj.label.trim()) return false;
+              if (typeof obj.type !== 'string' || !validTypes.has(obj.type)) return false;
+              if (obj.type === 'navigate') {
+                return typeof obj.target === 'string' && validTargets.has(obj.target);
+              }
+              return true;
+            })
+            .map((a) => ({
+              label: a.label.trim().slice(0, 40),
+              type: a.type,
+              target: a.type === 'navigate' ? a.target : '',
+            }))
+        : [];
+
+      res.json({
+        reply:
+          typeof parsed.reply === 'string' && parsed.reply.trim()
+            ? parsed.reply.trim()
+            : 'Here is how we can help with your 5ive7even order.',
+        actions: cleanActions,
+      });
+    } catch (err: unknown) {
+      const errObj = err && typeof err === 'object' ? (err as Record<string, unknown>) : {};
+      const status = typeof errObj.status === 'number' ? errObj.status : 500;
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error('Chat assistant error:', status, errMsg);
+
+      if (status === 429 || errMsg.includes('RESOURCE_EXHAUSTED')) {
+        res.status(429).json({
+          error: 'Assistant is busy right now. Please wait a few seconds and retry.',
+        });
+        return;
+      }
+      res.status(502).json({
+        error:
+          'Live assistant is temporarily unavailable. You can use the 5-Step Site Tutorial or contact us on WhatsApp.',
+      });
+    }
+  });
+
+  if (process.env.NODE_ENV !== 'production') {
+    const {createServer: createViteServer} = await import('vite');
+    const vite = await createViteServer({
+      server: {middlewareMode: true},
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(__dirname, 'dist');
+    app.use(express.static(distDir));
+    app.get('*', (_req: Request, res: Response) => {
+      const indexFile = path.join(distDir, 'index.html');
+      if (fs.existsSync(indexFile)) {
+        res.sendFile(indexFile);
+      } else {
+        res.status(404).send('Build output not found.');
+      }
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`5ive7even server listening on port ${PORT}`);
+  });
+}
+
+void startServer();

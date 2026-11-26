@@ -1,0 +1,298 @@
+import {useCallback, useEffect, useState} from 'react';
+import {AnimatePresence, motion} from 'motion/react';
+import {AlertCircle, CheckCircle2, Info, MessageCircle, X} from 'lucide-react';
+import {StoreProvider, useStore} from './context/StoreContext';
+import {MapsProvider} from './components/MapsProvider';
+import {BrandLoader} from './components/BrandLoader';
+import {Header} from './components/Header';
+import {HeroSection} from './components/HeroSection';
+import {MenuSection} from './components/MenuSection';
+import {ComboCustomizerSheet} from './components/ComboCustomizerSheet';
+import {DeliveryMapExplorer} from './components/DeliveryMapExplorer';
+import {OrderTrackerSection} from './components/OrderTrackerSection';
+import {ReviewsSection} from './components/ReviewsSection';
+import {CartDrawer} from './components/CartDrawer';
+import {ControlHubModal} from './components/ControlHubModal';
+import {AdminAuthModal} from './components/AdminAuthModal';
+import {WhatsAppOrderModal} from './components/WhatsAppOrderModal';
+import {SiteAssistantWidget} from './components/SiteAssistantWidget';
+import {Footer} from './components/Footer';
+import {MenuItem, OrderRecord} from './types/controlSheet';
+import {buildWhatsAppQuickOrderUrl} from './utils/whatsapp';
+import {vibrateTap} from './utils/haptics';
+
+function AppShell() {
+  const {settings, orders, toasts, dismissToast} = useStore();
+  const [booting, setBooting] = useState(true);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [activeSection, setActiveSection] = useState('home');
+  const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
+  const [cartOpen, setCartOpen] = useState(false);
+  const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
+  const [adminAuthOpen, setAdminAuthOpen] = useState(false);
+  const [controlHubOpen, setControlHubOpen] = useState(false);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminUsername, setAdminUsername] = useState<string | null>(null);
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  useEffect(() => {
+    const onScroll = () => setIsScrolled(window.scrollY > 90);
+    onScroll();
+    window.addEventListener('scroll', onScroll, {passive: true});
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  // Logo icon loading screen on initial boot
+  useEffect(() => {
+    const timer = window.setTimeout(() => setBooting(false), 620);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Google Maps Demo Key Quota Banner listener
+  useEffect(() => {
+    const handler = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handler);
+    return () => window.removeEventListener('gmp-quota-exceeded', handler);
+  }, []);
+
+  const openAdminPortal = useCallback(async () => {
+    if (window.location.hash !== '#admin') {
+      window.history.replaceState(null, '', '#admin');
+    }
+    if (adminToken) {
+      try {
+        const res = await fetch('/api/admin/verify', {
+          headers: {Authorization: `Bearer ${adminToken}`},
+        });
+        if (res.ok) {
+          setControlHubOpen(true);
+          return;
+        }
+      } catch {
+        // fall through to auth gate
+      }
+      setAdminToken(null);
+      setAdminUsername(null);
+    }
+    setAdminAuthOpen(true);
+  }, [adminToken]);
+
+  const closeAdminViews = useCallback(() => {
+    setAdminAuthOpen(false);
+    setControlHubOpen(false);
+    if (window.location.hash === '#admin') {
+      window.history.replaceState(
+        null,
+        '',
+        window.location.pathname + window.location.search
+      );
+    }
+  }, []);
+
+  const handleAdminSignOut = useCallback(async () => {
+    if (adminToken) {
+      try {
+        await fetch('/api/admin/logout', {
+          method: 'POST',
+          headers: {Authorization: `Bearer ${adminToken}`},
+        });
+      } catch {
+        // ignore network errors on logout
+      }
+    }
+    setAdminToken(null);
+    setAdminUsername(null);
+    closeAdminViews();
+  }, [adminToken, closeAdminViews]);
+
+  // Route #admin hash to the login portal (never bypassing authentication)
+  useEffect(() => {
+    const onHash = () => {
+      const h = window.location.hash.replace('#', '');
+      if (h === 'admin') {
+        void openAdminPortal();
+      }
+    };
+    onHash();
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [openAdminPortal]);
+
+  const navigateToSection = (sectionId: string) => {
+    setActiveSection(sectionId);
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({behavior: 'smooth', block: 'start'});
+    }
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#FAF9F7] text-zinc-900 dark:bg-[#0A0A0B] dark:text-zinc-100">
+      <AnimatePresence>
+        {booting && <BrandLoader fullscreen label="5ive7even · Crunch loud. Dip bold. Repeat." />}
+      </AnimatePresence>
+
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+
+      <Header
+        activeSection={activeSection}
+        onNavigate={navigateToSection}
+        onOpenCart={() => setCartOpen(true)}
+      />
+
+      <main className="flex-1">
+        <HeroSection
+          onOrderClick={() => navigateToSection('menu')}
+          onZonesClick={() => navigateToSection('zones')}
+        />
+        <MenuSection
+          onSelectItem={(item) => setSelectedItem(item)}
+          onAppliedPromo={() => setCartOpen(true)}
+          onQuickReorder={() => setCartOpen(true)}
+        />
+        <DeliveryMapExplorer onStartOrder={() => setCartOpen(true)} />
+        <OrderTrackerSection
+          onOpenCart={() => setCartOpen(true)}
+          onBrowseMenu={() => navigateToSection('menu')}
+          onSecretAdminTrigger={() => {
+            void openAdminPortal();
+          }}
+        />
+        <ReviewsSection />
+      </main>
+
+      <Footer />
+
+      <ComboCustomizerSheet
+        item={selectedItem}
+        onClose={() => setSelectedItem(null)}
+        onAddedToBag={() => setCartOpen(true)}
+      />
+
+      <CartDrawer
+        open={cartOpen}
+        onClose={() => setCartOpen(false)}
+        onOpenZonesMap={() => navigateToSection('zones')}
+        onOrderPlaced={(order) => {
+          setConfirmedOrder(order);
+          navigateToSection('track');
+        }}
+      />
+
+      <WhatsAppOrderModal
+        order={
+          confirmedOrder
+            ? orders.find((o) => o.order_id === confirmedOrder.order_id) ?? confirmedOrder
+            : null
+        }
+        onClose={() => setConfirmedOrder(null)}
+        onTrackOrder={() => navigateToSection('track')}
+      />
+
+      <AdminAuthModal
+        open={adminAuthOpen}
+        onClose={closeAdminViews}
+        onAuthenticated={(token, username) => {
+          setAdminToken(token);
+          setAdminUsername(username);
+          setAdminAuthOpen(false);
+          setControlHubOpen(true);
+        }}
+      />
+
+      <ControlHubModal
+        open={controlHubOpen && Boolean(adminToken)}
+        onClose={closeAdminViews}
+        adminUsername={adminUsername}
+        onSignOut={() => {
+          void handleAdminSignOut();
+        }}
+      />
+
+      {/* Persistent Noticeable WhatsApp Order Button (collapses into bubble when scrolling) */}
+      <a
+        href={buildWhatsAppQuickOrderUrl(settings.whatsapp, settings.business_name)}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={() => vibrateTap()}
+        title="Order directly on WhatsApp"
+        aria-label="Order directly on WhatsApp"
+        className={`fixed bottom-16 md:bottom-6 left-4 z-30 inline-flex items-center justify-center rounded-full bg-emerald-500 text-zinc-950 font-semibold text-xs shadow-[0_10px_28px_rgba(16,185,129,0.35)] hover:bg-emerald-400 active:scale-[0.97] transition-all duration-200 ${
+          isScrolled ? 'w-12 h-12 px-0' : 'min-h-[44px] px-4 gap-2'
+        }`}
+      >
+        <MessageCircle className="w-5 h-5 shrink-0" />
+        {!isScrolled && <span className="whitespace-nowrap">WhatsApp Order</span>}
+      </a>
+
+      <SiteAssistantWidget
+        collapsed={isScrolled}
+        onNavigate={navigateToSection}
+        onOpenCart={() => setCartOpen(true)}
+      />
+
+      {/* Toast Stack */}
+      <div
+        aria-live="polite"
+        className="fixed bottom-32 md:bottom-20 right-4 z-[60] flex flex-col gap-2 max-w-xs w-full pointer-events-none"
+      >
+        <AnimatePresence>
+          {toasts.map((t) => (
+            <motion.div
+              key={t.id}
+              initial={{opacity: 0, y: 12, scale: 0.96}}
+              animate={{opacity: 1, y: 0, scale: 1}}
+              exit={{opacity: 0, y: 8, scale: 0.96}}
+              transition={{duration: 0.16}}
+              className="pointer-events-auto p-3.5 rounded-xl bg-zinc-900 text-zinc-100 border border-white/10 shadow-xl flex items-center justify-between gap-3 text-xs font-medium"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                {t.tone === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                ) : t.tone === 'error' ? (
+                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+                ) : (
+                  <Info className="w-4 h-4 text-amber-400 shrink-0" />
+                )}
+                <span className="truncate">{t.text}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => dismissToast(t.id)}
+                aria-label="Dismiss notification"
+                className="text-zinc-400 hover:text-white shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </motion.div>
+          ))}
+        </AnimatePresence>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <StoreProvider>
+      <MapsProvider>
+        <AppShell />
+      </MapsProvider>
+    </StoreProvider>
+  );
+}

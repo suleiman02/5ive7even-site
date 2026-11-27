@@ -1,8 +1,12 @@
-import {FormEvent, useMemo, useState} from 'react';
+import {FormEvent, useEffect, useMemo, useState} from 'react';
 import {AnimatePresence, motion} from 'motion/react';
 import {
+  BookOpen,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
+  CreditCard,
   Download,
   ExternalLink,
   Flame,
@@ -11,6 +15,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Star,
   Tag,
   Trash2,
@@ -30,6 +35,7 @@ import {
 import {formatNaira, todayIsoDate} from '../utils/geo';
 import {processUploadedMenuImage} from '../utils/imageUpload';
 import {resolveAssetUrl} from '../utils/assets';
+import {isPaystackUrl, normalizeSafePaymentUrl} from '../utils/payment';
 
 interface ControlHubModalProps {
   open: boolean;
@@ -125,6 +131,48 @@ export function ControlHubModal({
 
   const [tab, setTab] = useState<HubTab>('dashboard');
   const [copiedScript, setCopiedScript] = useState(false);
+  const [copiedCallbackUrl, setCopiedCallbackUrl] = useState(false);
+  const [paystackApiConfigured, setPaystackApiConfigured] = useState<boolean | null>(null);
+  const [paystackApiInvalidKey, setPaystackApiInvalidKey] = useState(false);
+  const [paystackGuideOpen, setPaystackGuideOpen] = useState(() => !settings.paystack_link.trim());
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    fetch('/api/paystack/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: {configured?: boolean; invalidKey?: boolean} | null) => {
+        if (!cancelled && data && typeof data.configured === 'boolean') {
+          setPaystackApiConfigured(data.configured);
+          setPaystackApiInvalidKey(Boolean(data.invalidKey));
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPaystackApiConfigured(false);
+          setPaystackApiInvalidKey(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
+
+  const paystackCallbackUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/?paystack_callback=1`
+      : '/?paystack_callback=1';
+
+  const handleCopyPaystackCallback = async () => {
+    try {
+      await navigator.clipboard.writeText(paystackCallbackUrl);
+      setCopiedCallbackUrl(true);
+      pushToast('Paystack Redirect URL copied', 'success');
+      setTimeout(() => setCopiedCallbackUrl(false), 2500);
+    } catch {
+      pushToast('Could not copy automatically — select the URL and copy.', 'error');
+    }
+  };
 
   // Add Menu Item form
   const [newItemName, setNewItemName] = useState('');
@@ -132,6 +180,8 @@ export function ControlHubModal({
   const [customCategory, setCustomCategory] = useState('');
   const [newItemPrice, setNewItemPrice] = useState('');
   const [newItemSize, setNewItemSize] = useState('');
+  const [newItemCalories, setNewItemCalories] = useState('');
+  const [newItemWeightGrams, setNewItemWeightGrams] = useState('');
   const [newItemDesc, setNewItemDesc] = useState('');
   const [newItemImage, setNewItemImage] = useState('');
   const [isUploadingNewImg, setIsUploadingNewImg] = useState(false);
@@ -224,17 +274,19 @@ export function ControlHubModal({
 
     // Area / Zone Demand Breakdown
     const areaCounts: Record<string, number> = {
-      Kubwa: 0,
-      Gwarinpa: 0,
       Dakwa: 0,
-      Other: 0,
+      'Dei-Dei': 0,
+      Kubwa: 0,
+      'Dutse Alhaji': 0,
+      Zuba: 0,
     };
     activeOrders.forEach((o) => {
       const addr = o.address.toLowerCase();
-      if (addr.includes('kubwa')) areaCounts.Kubwa += 1;
-      else if (addr.includes('gwarinpa')) areaCounts.Gwarinpa += 1;
-      else if (addr.includes('dakwa')) areaCounts.Dakwa += 1;
-      else areaCounts.Other += 1;
+      if (addr.includes('dakwa')) areaCounts.Dakwa += 1;
+      else if (addr.includes('dei')) areaCounts['Dei-Dei'] += 1;
+      else if (addr.includes('kubwa')) areaCounts.Kubwa += 1;
+      else if (addr.includes('dutse')) areaCounts['Dutse Alhaji'] += 1;
+      else if (addr.includes('zuba')) areaCounts.Zuba += 1;
     });
 
     // Best sellers count
@@ -464,6 +516,13 @@ export function ControlHubModal({
     if (newItemHasBase) opts.push('base');
     if (newItemHasDip) opts.push('dip');
 
+    const parsedCalories =
+      newItemCalories.trim() !== '' ? Math.max(0, Number(newItemCalories) || 0) : undefined;
+    const parsedWeight =
+      newItemWeightGrams.trim() !== ''
+        ? Math.max(0, Number(newItemWeightGrams) || 0)
+        : undefined;
+
     saveMenuItem({
       id,
       category: finalCat,
@@ -471,6 +530,14 @@ export function ControlHubModal({
       description: newItemDesc.trim() || `${cleanName} freshly prepared`,
       price: Math.max(0, Number(newItemPrice) || 0),
       size: newItemSize.trim() || (finalCat === 'Drinks' ? '35 cl' : 'Standard'),
+      ...(parsedCalories !== undefined || parsedWeight !== undefined
+        ? {
+            nutrition: {
+              calories: parsedCalories ?? 0,
+              weight_grams: parsedWeight ?? 0,
+            },
+          }
+        : {}),
       options: opts,
       image_url: newItemImage,
       recommended: newItemRecommended,
@@ -481,6 +548,8 @@ export function ControlHubModal({
     setNewItemName('');
     setNewItemPrice('');
     setNewItemSize('');
+    setNewItemCalories('');
+    setNewItemWeightGrams('');
     setNewItemDesc('');
     setNewItemImage('');
     setCustomCategory('');
@@ -642,16 +711,18 @@ export function ControlHubModal({
                         type="button"
                         onClick={() =>
                           updateSettings({
-                            kitchen_queue_enabled: !settings.kitchen_queue_enabled,
+                            limited_offer_enabled:
+                              settings.limited_offer_enabled === false,
                           })
                         }
                         className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold ${
-                          settings.kitchen_queue_enabled
-                            ? 'bg-amber-500/15 text-amber-500'
+                          settings.limited_offer_enabled !== false
+                            ? 'bg-amber-500/20 text-amber-500'
                             : 'bg-zinc-500/15 text-zinc-400'
                         }`}
                       >
-                        Kitchen Feed: {settings.kitchen_queue_enabled ? 'LIVE' : 'HIDDEN'}
+                        Limited Offer:{' '}
+                        {settings.limited_offer_enabled !== false ? 'ON' : 'OFF'}
                       </button>
                     </div>
 
@@ -1245,7 +1316,7 @@ export function ControlHubModal({
                       <p className="text-xs font-semibold text-zinc-950 dark:text-white">
                         Add Other Item to Menu
                       </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
                         <input
                           type="text"
                           required
@@ -1281,9 +1352,27 @@ export function ControlHubModal({
                           type="text"
                           value={newItemSize}
                           onChange={(e) => setNewItemSize(e.target.value)}
-                          placeholder="Size (e.g. 6 pcs / 50 cl)"
+                          placeholder="Size (e.g. 250 g / 35 cl PET)"
                           aria-label="New menu item size"
                           className="min-h-[40px] px-3 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          value={newItemWeightGrams}
+                          onChange={(e) => setNewItemWeightGrams(e.target.value)}
+                          placeholder="Weight (g, e.g. 250)"
+                          aria-label="New menu item weight in grams"
+                          className="min-h-[40px] px-3 rounded-lg text-xs font-mono bg-zinc-50 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          value={newItemCalories}
+                          onChange={(e) => setNewItemCalories(e.target.value)}
+                          placeholder="Calories (kcal, e.g. 680)"
+                          aria-label="New menu item calories"
+                          className="min-h-[40px] px-3 rounded-lg text-xs font-mono bg-zinc-50 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
                         />
                       </div>
 
@@ -1428,6 +1517,9 @@ export function ControlHubModal({
                               </p>
                               <p className="text-xs text-zinc-500">
                                 {item.category} · {item.size}
+                                {item.nutrition
+                                  ? ` · ${item.nutrition.weight_grams} g · ${item.nutrition.calories} kcal`
+                                  : ''}
                               </p>
                             </div>
                           </div>
@@ -1444,6 +1536,42 @@ export function ControlHubModal({
                               }
                               aria-label={`Price for ${item.name}`}
                               className="w-24 min-h-[38px] px-2.5 rounded-lg text-xs font-mono bg-zinc-50 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              value={item.nutrition?.weight_grams ?? ''}
+                              placeholder="g"
+                              title="Weight in grams"
+                              onChange={(e) =>
+                                saveMenuItem({
+                                  ...item,
+                                  nutrition: {
+                                    calories: item.nutrition?.calories ?? 0,
+                                    weight_grams: Math.max(0, Number(e.target.value) || 0),
+                                  },
+                                })
+                              }
+                              aria-label={`Weight in grams for ${item.name}`}
+                              className="w-20 min-h-[38px] px-2.5 rounded-lg text-xs font-mono bg-zinc-50 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              value={item.nutrition?.calories ?? ''}
+                              placeholder="kcal"
+                              title="Calories (kcal)"
+                              onChange={(e) =>
+                                saveMenuItem({
+                                  ...item,
+                                  nutrition: {
+                                    weight_grams: item.nutrition?.weight_grams ?? 0,
+                                    calories: Math.max(0, Number(e.target.value) || 0),
+                                  },
+                                })
+                              }
+                              aria-label={`Calories for ${item.name}`}
+                              className="w-20 min-h-[38px] px-2.5 rounded-lg text-xs font-mono bg-zinc-50 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
                             />
                             <button
                               type="button"
@@ -1513,6 +1641,72 @@ export function ControlHubModal({
                           />
                         </div>
                       ))}
+                    </div>
+                  </div>
+
+                  {/* Limited Time Offer Banner Control */}
+                  <div className="p-4 rounded-xl bg-white dark:bg-[#141418] border border-amber-500/30 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h3 className="text-sm font-semibold text-zinc-950 dark:text-white">
+                          Menu Top Banner: Limited Time Offer
+                        </h3>
+                        <p className="text-xs text-zinc-500">
+                          Toggle the Limited Time Offer banner at the top of the menu on or off and edit its offer copy.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateSettings({
+                            limited_offer_enabled:
+                              settings.limited_offer_enabled === false,
+                          })
+                        }
+                        className={`min-h-[38px] px-3.5 rounded-xl text-xs font-semibold ${
+                          settings.limited_offer_enabled !== false
+                            ? 'bg-emerald-500/15 text-emerald-500'
+                            : 'bg-red-500/15 text-red-500'
+                        }`}
+                      >
+                        Limited Time Offer:{' '}
+                        {settings.limited_offer_enabled !== false ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                      <input
+                        type="text"
+                        value={settings.limited_offer_title ?? ''}
+                        onChange={(e) =>
+                          updateSettings({limited_offer_title: e.target.value})
+                        }
+                        placeholder="Offer headline (e.g. Limited Time Offer · ₦500 Off Any Combo)"
+                        aria-label="Limited time offer headline"
+                        className="sm:col-span-5 min-h-[40px] px-3 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
+                      />
+                      <input
+                        type="text"
+                        value={settings.limited_offer_subtitle ?? ''}
+                        onChange={(e) =>
+                          updateSettings({limited_offer_subtitle: e.target.value})
+                        }
+                        placeholder="Offer subtitle"
+                        aria-label="Limited time offer subtitle"
+                        className="sm:col-span-5 min-h-[40px] px-3 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
+                      />
+                      <input
+                        type="text"
+                        value={settings.limited_offer_code ?? ''}
+                        onChange={(e) =>
+                          updateSettings({
+                            limited_offer_code: e.target.value.toUpperCase(),
+                          })
+                        }
+                        placeholder="Promo code"
+                        aria-label="Limited time offer promo code"
+                        className="sm:col-span-2 min-h-[40px] px-3 rounded-lg text-xs font-mono uppercase bg-zinc-50 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
+                      />
                     </div>
                   </div>
 
@@ -1821,18 +2015,74 @@ export function ControlHubModal({
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
-                        Paystack Payment Link (Post-Order Redirect)
-                      </label>
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
+                          Paystack Payment Link (Synced to Customers)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          {settings.paystack_link.trim() && (
+                            <span
+                              className={`text-[10px] font-semibold ${
+                                isPaystackUrl(settings.paystack_link)
+                                  ? 'text-emerald-500'
+                                  : 'text-amber-500'
+                              }`}
+                            >
+                              {isPaystackUrl(settings.paystack_link)
+                                ? 'Valid Paystack URL'
+                                : 'Custom Payment URL'}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => setPaystackGuideOpen((prev) => !prev)}
+                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                          >
+                            <BookOpen className="w-3 h-3" />
+                            <span>{paystackGuideOpen ? 'Hide Guide' : 'Setup Guide'}</span>
+                          </button>
+                        </div>
+                      </div>
                       <input
                         type="url"
                         value={settings.paystack_link}
                         onChange={(e) =>
                           updateSettings({paystack_link: e.target.value})
                         }
+                        onBlur={(e) => {
+                          const normalized = normalizeSafePaymentUrl(e.target.value);
+                          if (normalized && normalized !== e.target.value.trim()) {
+                            updateSettings({paystack_link: normalized});
+                          }
+                        }}
                         placeholder="https://paystack.com/pay/5ive7even"
                         className="w-full min-h-[42px] px-3 rounded-xl text-xs bg-white dark:bg-[#141418] border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
                       />
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate max-w-full">
+                          Redirect URL:{' '}
+                          <span className="font-mono text-zinc-700 dark:text-zinc-300 select-all">
+                            {paystackCallbackUrl}
+                          </span>
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopyPaystackCallback()}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] font-semibold bg-zinc-900/5 dark:bg-white/10 text-zinc-700 dark:text-zinc-200 hover:text-amber-500"
+                        >
+                          {copiedCallbackUrl ? (
+                            <>
+                              <Check className="w-3 h-3 text-emerald-500" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" />
+                              <span>Copy Redirect URL</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
                     </div>
                     <div className="md:col-span-2 space-y-1.5">
                       <label className="text-xs font-medium text-zinc-600 dark:text-zinc-400">
@@ -1862,6 +2112,185 @@ export function ControlHubModal({
                         className="w-full min-h-[42px] px-3 rounded-xl text-xs font-mono bg-white dark:bg-[#141418] border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white"
                       />
                     </div>
+                  </div>
+
+                  {/* Step-by-Step Paystack Payment Link & Redirect Guide */}
+                  <div className="rounded-2xl bg-white dark:bg-[#141418] border border-zinc-900/[0.08] dark:border-white/[0.08] overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => setPaystackGuideOpen((prev) => !prev)}
+                      className="w-full px-5 py-4 flex flex-wrap items-center justify-between gap-3 text-left hover:bg-zinc-900/[0.02] dark:hover:bg-white/[0.02] transition-colors"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span className="w-9 h-9 rounded-xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+                          <CreditCard className="w-4 h-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-semibold text-zinc-950 dark:text-white">
+                            How to Create &amp; Connect Your Paystack Payment Link
+                          </h3>
+                          <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                            Follow these 4 steps so totals calculate accurately and customers return to Payment Feedback.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold ${
+                            settings.paystack_link.trim()
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : 'bg-amber-500/15 text-amber-500'
+                          }`}
+                        >
+                          {settings.paystack_link.trim() ? 'Link Saved' : 'Link Needed'}
+                        </span>
+                        <span
+                          className={`px-2.5 py-1 rounded-lg text-[10px] font-semibold ${
+                            paystackApiConfigured
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : paystackApiInvalidKey
+                                ? 'bg-red-500/15 text-red-500'
+                                : 'bg-zinc-500/15 text-zinc-500 dark:text-zinc-400'
+                          }`}
+                        >
+                          {paystackApiConfigured
+                            ? 'API Verify Active'
+                            : paystackApiInvalidKey
+                              ? 'API Key Invalid'
+                              : 'Link Mode'}
+                        </span>
+                        {paystackGuideOpen ? (
+                          <ChevronUp className="w-4 h-4 text-zinc-400" />
+                        ) : (
+                          <ChevronDown className="w-4 h-4 text-zinc-400" />
+                        )}
+                      </div>
+                    </button>
+
+                    {paystackGuideOpen && (
+                      <div className="px-5 pb-5 pt-1 border-t border-zinc-900/[0.06] dark:border-white/[0.06] space-y-4">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-3">
+                          <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-900/[0.06] dark:border-white/[0.06] space-y-1.5">
+                            <p className="text-xs font-bold text-zinc-950 dark:text-white">
+                              1. Create a One-time Payment Page
+                            </p>
+                            <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                              Sign in to your Paystack Dashboard, open{' '}
+                              <strong className="text-zinc-900 dark:text-zinc-200">
+                                Payment Pages
+                              </strong>
+                              , click{' '}
+                              <strong className="text-zinc-900 dark:text-zinc-200">
+                                + New Page
+                              </strong>
+                              , and pick{' '}
+                              <strong className="text-zinc-900 dark:text-zinc-200">
+                                One-time Payment
+                              </strong>
+                              . Name it <span className="font-mono">5ive7even Abuja Order</span>.
+                            </p>
+                            <a
+                              href="https://dashboard.paystack.com/#/payment-pages"
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline pt-0.5"
+                            >
+                              <span>Open Paystack Payment Pages</span>
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          </div>
+
+                          <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-900/[0.06] dark:border-white/[0.06] space-y-1.5">
+                            <p className="text-xs font-bold text-zinc-950 dark:text-white">
+                              2. Leave the Fixed Amount Blank (Important)
+                            </p>
+                            <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                              Do <strong className="text-zinc-900 dark:text-zinc-200">not</strong>{' '}
+                              lock a fixed Naira price on the Paystack page — leave the amount open/flexible (<em>&ldquo;I want to enter amount&rdquo;</em> unchecked or blank). 5ive7even automatically calculates food + drinks + delivery − discounts and sends the exact Naira amount (locked with <span className="font-mono">read-only=amount</span>), customer info, and itemized summary directly to Paystack.
+                            </p>
+                          </div>
+
+                          <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-900/[0.06] dark:border-white/[0.06] space-y-2">
+                            <p className="text-xs font-bold text-zinc-950 dark:text-white">
+                              3. Paste Redirect URL in Advanced Options
+                            </p>
+                            <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                              Inside your Payment Page settings on Paystack, expand{' '}
+                              <strong className="text-zinc-900 dark:text-zinc-200">
+                                Advanced Options → Redirect after payment
+                              </strong>{' '}
+                              and paste this URL so customers bounce straight back to the Payment Feedback receipt popup:
+                            </p>
+                            <div className="flex items-center gap-2">
+                              <code className="flex-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-950 border border-zinc-900/10 dark:border-white/10 text-[11px] font-mono text-zinc-800 dark:text-zinc-200 truncate select-all">
+                                {paystackCallbackUrl}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyPaystackCallback()}
+                                className="inline-flex items-center gap-1 min-h-[30px] px-2.5 rounded-lg bg-amber-500 text-zinc-950 text-[11px] font-semibold shrink-0 hover:bg-amber-400"
+                              >
+                                {copiedCallbackUrl ? (
+                                  <>
+                                    <Check className="w-3 h-3" />
+                                    <span>Copied</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="w-3 h-3" />
+                                    <span>Copy</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                            <p className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                              Tip: If you later move to a custom domain or Vercel URL, open Control Hub on that URL and update Paystack with that domain&apos;s Redirect URL.
+                            </p>
+                          </div>
+
+                          <div className="p-3.5 rounded-xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-900/[0.06] dark:border-white/[0.06] space-y-1.5">
+                            <p className="text-xs font-bold text-zinc-950 dark:text-white">
+                              4. Paste Your Paystack Link Above
+                            </p>
+                            <p className="text-[11px] text-zinc-600 dark:text-zinc-400 leading-relaxed">
+                              Copy the generated link (for example{' '}
+                              <span className="font-mono text-zinc-800 dark:text-zinc-200">
+                                https://paystack.com/pay/your-page
+                              </span>
+                              ) and paste it into the{' '}
+                              <strong className="text-zinc-900 dark:text-zinc-200">
+                                Paystack Payment Link
+                              </strong>{' '}
+                              box above. It saves automatically and syncs live to every customer.
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                          <div className="flex items-start gap-2.5">
+                            <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
+                            <div className="space-y-0.5">
+                              <p className="font-semibold text-zinc-950 dark:text-white">
+                                Lock Amount &amp; Skip Payment Form (
+                                {paystackApiConfigured
+                                  ? 'Active'
+                                  : paystackApiInvalidKey
+                                    ? 'Invalid Key Detected'
+                                    : 'Secret Key Needed'}
+                                )
+                              </p>
+                              <p className="text-[11px] text-zinc-600 dark:text-zinc-300 leading-relaxed">
+                                {paystackApiConfigured
+                                  ? 'PAYSTACK_SECRET_KEY is active on your server. Customers skip the form page completely, go straight to Card / Bank Transfer / USSD with a server-locked amount, and payments verify automatically.'
+                                  : paystackApiInvalidKey
+                                    ? 'Public Payment Page links (paystack.shop/pay/...) always show the form first and allow URL editing. To skip that form completely and lock the exact amount server-side, replace the invalid PAYSTACK_SECRET_KEY in Settings → Secrets with your real Secret Key (sk_live_... or sk_test_...) from Paystack Dashboard → Settings → API Keys & Webhooks.'
+                                    : 'Public Payment Page links (paystack.shop/pay/...) still show the form first and can be URL-edited. To skip that page completely and lock the exact amount so customers cannot alter it, add PAYSTACK_SECRET_KEY (sk_live_... or sk_test_... from Paystack Dashboard → Settings → API Keys & Webhooks) in Settings → Secrets.'}
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-3">
@@ -1917,16 +2346,18 @@ export function ControlHubModal({
                       type="button"
                       onClick={() =>
                         updateSettings({
-                          kitchen_queue_enabled: !settings.kitchen_queue_enabled,
+                          limited_offer_enabled:
+                            settings.limited_offer_enabled === false,
                         })
                       }
                       className={`min-h-[40px] px-4 rounded-xl text-xs font-semibold ${
-                        settings.kitchen_queue_enabled
+                        settings.limited_offer_enabled !== false
                           ? 'bg-amber-500/15 text-amber-500'
                           : 'bg-zinc-500/15 text-zinc-400'
                       }`}
                     >
-                      Kitchen Feed: {settings.kitchen_queue_enabled ? 'LIVE' : 'HIDDEN'}
+                      Limited Offer:{' '}
+                      {settings.limited_offer_enabled !== false ? 'ON' : 'OFF'}
                     </button>
                     <button
                       type="button"

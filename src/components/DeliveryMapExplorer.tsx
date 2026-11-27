@@ -627,7 +627,7 @@ function PlacesSearchInput({
           type="text"
           value={query}
           onInput={handleInput}
-          placeholder="Search street or estate in Kubwa, Gwarinpa, Dakwa..."
+          placeholder="Search street or estate in Dakwa, Dei-Dei, Kubwa, Dutse Alhaji..."
           aria-label="Search delivery address"
           className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl text-sm bg-zinc-100 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none"
         />
@@ -677,7 +677,7 @@ function LocalAbujaSearchInput({
           onKeyDown={(e) => {
             if (e.key === 'Escape') setOpen(false);
           }}
-          placeholder="Search Kubwa, Gwarinpa, Arab Rd, Dawaki..."
+          placeholder="Search Dakwa, Dei-Dei, Zuba, Kubwa, Dutse Alhaji..."
           aria-label="Search delivery area or estate"
           className="w-full min-h-[44px] pl-10 pr-4 py-2.5 rounded-xl text-sm bg-zinc-100 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white placeholder:text-zinc-500 focus:border-amber-500 focus:outline-none"
         />

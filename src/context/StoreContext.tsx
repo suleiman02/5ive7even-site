@@ -32,6 +32,7 @@ import {
   resolveDeliveryZone,
   todayIsoDate,
 } from '../utils/geo';
+import {useAuth} from './AuthContext';
 
 export const LOYALTY_REWARD_POINTS = 500;
 export const LOYALTY_STAMP_GOAL = 7;
@@ -105,11 +106,17 @@ interface StoreContextValue {
     allergy_confirmed?: boolean;
     payment_reference: string;
     payment_status: PaymentStatus;
+    payment_method_label?: string;
   }) => OrderRecord;
   submitReview: (input: {name: string; rating: number; comment: string}) => ReviewItem;
   // Admin / Control Sheet mutations
   updateOrderStatus: (orderId: string, status: OrderStatus) => void;
-  updateOrderPayment: (orderId: string, status: PaymentStatus, ref?: string) => void;
+  updateOrderPayment: (
+    orderId: string,
+    status: PaymentStatus,
+    ref?: string,
+    paymentMethodLabel?: string
+  ) => void;
   updateOrderRider: (orderId: string, rider: string) => void;
   saveMenuItem: (item: MenuItem) => void;
   deleteMenuItem: (id: string) => void;
@@ -201,6 +208,9 @@ function loadPersistedState(): PersistedData {
         ) {
           next = {...next, image_url: seedMatch.image_url};
         }
+        if (!next.nutrition && seedMatch?.nutrition) {
+          next = {...next, nutrition: seedMatch.nutrition};
+        }
         if (next.id === 'M02' && next.description === 'One pick, fries or yam, with a dip') {
           next = {
             ...next,
@@ -275,15 +285,111 @@ function loadPersistedState(): PersistedData {
         }
         localStorage.setItem('5ive7even_kitchen_dakwa_v1', '1');
       }
+
+      let finalMenu = migratedMenu;
+      let finalOptions = cleanOptions;
+      let finalZones = parsed.deliveryZones ?? SEED_DELIVERY_ZONES;
+      let finalPromotions = parsed.promotions ?? SEED_PROMOTIONS;
+      let finalReviews = cleanReviews.length > 0 ? cleanReviews : SEED_REVIEWS;
+
+      if (!localStorage.getItem('5ive7even_v3_grams_zones_migrated')) {
+        finalMenu = migratedMenu.map((m) => {
+          const seedMatch = SEED_MENU.find((s) => s.id === m.id);
+          if (!seedMatch) return m;
+          if (
+            (m.id === 'M01' && (m.price === 3500 || m.size.includes('About'))) ||
+            (m.id === 'M02' && (m.price === 5000 || m.size.includes('About'))) ||
+            (m.id === 'M03' && (m.price === 7000 || m.size.includes('About'))) ||
+            (m.id === 'M04' && (m.price === 500 || m.size === '1 tub'))
+          ) {
+            return {
+              ...m,
+              price: seedMatch.price,
+              size: seedMatch.size,
+              description: seedMatch.description,
+            };
+          }
+          return m;
+        });
+
+        finalOptions = cleanOptions.map((opt) => {
+          const seedMatch = SEED_OPTIONS.find((s) => s.id === opt.id);
+          return opt.id === 'O06' && seedMatch
+            ? {...opt, description: seedMatch.description}
+            : opt;
+        });
+
+        finalZones = SEED_DELIVERY_ZONES;
+        mergedSettings.max_radius_km = SEED_SETTINGS.max_radius_km;
+        mergedSettings.service_areas = SEED_SETTINGS.service_areas;
+        mergedSettings.kitchen_queue_enabled = false;
+        mergedSettings.target_delivery_minutes = SEED_SETTINGS.target_delivery_minutes;
+        if (mergedSettings.limited_offer_enabled === undefined) {
+          mergedSettings.limited_offer_enabled = SEED_SETTINGS.limited_offer_enabled;
+        }
+        if (!mergedSettings.limited_offer_title) {
+          mergedSettings.limited_offer_title = SEED_SETTINGS.limited_offer_title;
+        }
+        if (!mergedSettings.limited_offer_subtitle) {
+          mergedSettings.limited_offer_subtitle = SEED_SETTINGS.limited_offer_subtitle;
+        }
+        if (!mergedSettings.limited_offer_code) {
+          mergedSettings.limited_offer_code = SEED_SETTINGS.limited_offer_code;
+        }
+
+        finalPromotions = finalPromotions.map((p) => {
+          const seedPromo = SEED_PROMOTIONS.find((sp) => sp.code === p.code);
+          if (p.code === 'HARMATTAN' && seedPromo && p.value === 1000) {
+            return {...p, value: seedPromo.value, description: seedPromo.description};
+          }
+          return p;
+        });
+
+        finalReviews = finalReviews.map((r) => {
+          const seedRev = SEED_REVIEWS.find((sr) => sr.id === r.id);
+          if (
+            seedRev &&
+            (r.name.includes('Gwarinpa') ||
+              r.name.includes('Bwari') ||
+              r.comment.includes('Bwari'))
+          ) {
+            return seedRev;
+          }
+          return r;
+        });
+
+        localStorage.setItem('5ive7even_v3_grams_zones_migrated', '1');
+      }
+
+      if (!localStorage.getItem('5ive7even_v4_drinks_migrated')) {
+        finalMenu = finalMenu.map((m) => {
+          const seedMatch = SEED_MENU.find((s) => s.id === m.id);
+          if (!seedMatch) return m;
+          if (
+            ((m.id === 'D01' || m.id === 'D02' || m.id === 'D03') && m.price === 500) ||
+            (m.id === 'D04' && m.price === 300)
+          ) {
+            return {
+              ...m,
+              price: seedMatch.price,
+              size: seedMatch.size,
+              description: seedMatch.description,
+            };
+          }
+          return m;
+        });
+        localStorage.setItem('5ive7even_v4_drinks_migrated', '1');
+      }
+
       return {
-        menu: migratedMenu,
-        options: cleanOptions,
-        deliveryZones: parsed.deliveryZones ?? SEED_DELIVERY_ZONES,
+        menu: finalMenu,
+        options: finalOptions,
+        deliveryZones: finalZones,
         settings: mergedSettings,
         orders: cleanOrders,
         customers: cleanCustomers,
-        reviews: cleanReviews.length > 0 ? cleanReviews : SEED_REVIEWS,
-        promotions: parsed.promotions ?? SEED_PROMOTIONS,
+        reviews: finalReviews,
+        promotions: finalPromotions,
         expenses: parsed.expenses ?? SEED_EXPENSES,
         cart: migratedCart,
         activeCustomerPhone: parsed.activeCustomerPhone ?? '',
@@ -312,13 +418,23 @@ function loadPersistedState(): PersistedData {
 const StoreContext = createContext<StoreContextValue | null>(null);
 
 export function StoreProvider({children}: {children: React.ReactNode}) {
+  const {
+    user,
+    remoteOrders,
+    storefrontBanner,
+    isFirebaseAdmin,
+    createCloudOrder,
+    updateCloudOrderPayment,
+    updateCloudOrderStatus,
+    saveStorefrontBannerConfig,
+  } = useAuth();
   const initial = useMemo(() => loadPersistedState(), []);
 
   const [menu, setMenu] = useState<MenuItem[]>(initial.menu);
   const [options, setOptions] = useState<OptionItem[]>(initial.options);
   const [deliveryZones, setDeliveryZones] = useState<DeliveryZone[]>(initial.deliveryZones);
   const [settings, setSettings] = useState<SiteSettings>(initial.settings);
-  const [orders, setOrders] = useState<OrderRecord[]>(initial.orders);
+  const [localOrders, setLocalOrders] = useState<OrderRecord[]>(initial.orders);
   const [customers, setCustomers] = useState<CustomerRecord[]>(initial.customers);
   const [reviews, setReviews] = useState<ReviewItem[]>(initial.reviews);
   const [promotions, setPromotions] = useState<PromotionItem[]>(initial.promotions);
@@ -332,6 +448,51 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
   const [theme, setTheme] = useState<'dark' | 'light'>(initial.theme);
   const [isSyncing, setIsSyncing] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const orders = useMemo(() => {
+    if (!user || !user.emailVerified) return localOrders;
+    const byId = new Map<string, OrderRecord>();
+    remoteOrders.forEach((ro) => byId.set(ro.order_id, ro));
+    localOrders.forEach((lo) => {
+      if (!byId.has(lo.order_id)) {
+        if (!lo.userId || lo.userId === user.uid || isFirebaseAdmin) {
+          byId.set(lo.order_id, lo);
+        }
+      } else {
+        const remote = byId.get(lo.order_id)!;
+        if (
+          (lo.cart_snapshot && !remote.cart_snapshot) ||
+          (lo.prep_started_at && !remote.prep_started_at)
+        ) {
+          byId.set(lo.order_id, {
+            ...remote,
+            cart_snapshot: remote.cart_snapshot ?? lo.cart_snapshot,
+            prep_started_at: remote.prep_started_at ?? lo.prep_started_at,
+          });
+        }
+      }
+    });
+    return Array.from(byId.values()).sort((a, b) =>
+      b.date_time.localeCompare(a.date_time)
+    );
+  }, [user, remoteOrders, localOrders, isFirebaseAdmin]);
+
+  useEffect(() => {
+    if (!storefrontBanner) return;
+    setSettings((prev) => ({
+      ...prev,
+      limited_offer_enabled: storefrontBanner.limited_offer_enabled,
+      limited_offer_title:
+        storefrontBanner.limited_offer_title || prev.limited_offer_title,
+      limited_offer_subtitle:
+        storefrontBanner.limited_offer_subtitle || prev.limited_offer_subtitle,
+      limited_offer_code:
+        storefrontBanner.limited_offer_code || prev.limited_offer_code,
+      ...(storefrontBanner.paystack_link
+        ? {paystack_link: storefrontBanner.paystack_link}
+        : {}),
+    }));
+  }, [storefrontBanner]);
 
   const [locationConfirmed, setLocationConfirmed] = useState<boolean>(() => {
     try {
@@ -374,7 +535,7 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
         options,
         deliveryZones,
         settings,
-        orders,
+        orders: localOrders,
         customers,
         reviews,
         promotions,
@@ -392,7 +553,7 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
     options,
     deliveryZones,
     settings,
-    orders,
+    localOrders,
     customers,
     reviews,
     promotions,
@@ -782,6 +943,7 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
       allergy_confirmed?: boolean;
       payment_reference: string;
       payment_status: PaymentStatus;
+      payment_method_label?: string;
     }): OrderRecord => {
       const cleanPhone = input.phone.trim();
       const subtotalRaw = cart.reduce(
@@ -811,8 +973,9 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
       const deliveryFee = settings.delivery_on ? deliveryPin.zone?.fee ?? 0 : 0;
       const total = subtotal + deliveryFee;
 
-      const nextNum = String(orders.length + 1).padStart(4, '0');
-      const orderId = `57-${nextNum}`;
+      const nextNum = String(orders.length + 1).padStart(3, '0');
+      const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+      const orderId = `57-${nextNum}-${suffix}`;
       const itemsText = cart
         .map((c) => {
           const picks = [
@@ -836,6 +999,8 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
       const cleanHealthNotes = (input.health_notes ?? '').trim();
       const newOrder: OrderRecord = {
         order_id: orderId,
+        userId: user?.uid,
+        userEmail: user?.email ?? undefined,
         date_time: nowStr,
         customer_name: input.customer_name.trim(),
         phone: cleanPhone,
@@ -859,6 +1024,7 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
           .join(' · '),
         payment_status: input.payment_status,
         payment_reference: input.payment_reference.trim(),
+        payment_method_label: input.payment_method_label,
         order_status: 'New',
         rider: '',
         delivered_at: '',
@@ -868,7 +1034,10 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
         loyalty_awarded: false,
       };
 
-      setOrders((prev) => [newOrder, ...prev]);
+      setLocalOrders((prev) => [newOrder, ...prev]);
+      if (user && user.emailVerified) {
+        void createCloudOrder(newOrder);
+      }
 
       // Upsert Customer record (Tab 6) — points & stamps accrue when order is Delivered
       const today = todayIsoDate();
@@ -932,6 +1101,8 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
       settings.loyalty_enabled,
       deliveryPin,
       orders.length,
+      user,
+      createCloudOrder,
       postToAppsScript,
       pushToast,
     ]
@@ -964,20 +1135,39 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
         targetOrder &&
         !targetOrder.loyalty_awarded &&
         settings.loyalty_enabled;
+      const deliveredStamp =
+        status === 'Delivered' ? formatOrderTimestamp() : targetOrder?.delivered_at ?? '';
+      const nextPrepStartedAt =
+        status === 'Confirmed'
+          ? Date.now()
+          : status === 'Cooking'
+            ? targetOrder?.order_status === 'Confirmed' && targetOrder.prep_started_at
+              ? targetOrder.prep_started_at
+              : Date.now()
+            : targetOrder?.prep_started_at;
 
-      setOrders((prev) =>
+      setLocalOrders((prev) =>
         prev.map((o) =>
           o.order_id === orderId
             ? {
                 ...o,
                 order_status: status,
-                delivered_at:
-                  status === 'Delivered' ? formatOrderTimestamp() : o.delivered_at,
+                delivered_at: deliveredStamp,
                 loyalty_awarded: shouldAwardLoyalty ? true : o.loyalty_awarded,
+                ...(nextPrepStartedAt !== undefined
+                  ? {prep_started_at: nextPrepStartedAt}
+                  : {}),
               }
             : o
         )
       );
+
+      if (isFirebaseAdmin) {
+        void updateCloudOrderStatus(orderId, {
+          order_status: status,
+          delivered_at: deliveredStamp,
+        });
+      }
 
       if (shouldAwardLoyalty && targetOrder) {
         const earnedPoints = Math.max(
@@ -1020,32 +1210,51 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
         pushToast(`Order ${orderId} updated to ${status}`, 'info');
       }
     },
-    [orders, settings.loyalty_enabled, pushToast]
+    [orders, settings.loyalty_enabled, isFirebaseAdmin, updateCloudOrderStatus, pushToast]
   );
 
   const updateOrderPayment = useCallback(
-    (orderId: string, status: PaymentStatus, ref?: string) => {
-      setOrders((prev) =>
+    (
+      orderId: string,
+      status: PaymentStatus,
+      ref?: string,
+      paymentMethodLabel?: string
+    ) => {
+      const existing = orders.find((o) => o.order_id === orderId);
+      const nextRef = ref !== undefined ? ref : existing?.payment_reference ?? '';
+      setLocalOrders((prev) =>
         prev.map((o) =>
           o.order_id === orderId
             ? {
                 ...o,
                 payment_status: status,
-                payment_reference: ref !== undefined ? ref : o.payment_reference,
+                payment_reference: nextRef,
+                ...(paymentMethodLabel !== undefined
+                  ? {payment_method_label: paymentMethodLabel}
+                  : {}),
               }
             : o
         )
       );
+      if (user && user.emailVerified) {
+        void updateCloudOrderPayment(orderId, status, nextRef, paymentMethodLabel);
+      }
       pushToast(`Payment marked ${status}`, 'success');
     },
-    [pushToast]
+    [orders, user, updateCloudOrderPayment, pushToast]
   );
 
-  const updateOrderRider = useCallback((orderId: string, rider: string) => {
-    setOrders((prev) =>
-      prev.map((o) => (o.order_id === orderId ? {...o, rider} : o))
-    );
-  }, []);
+  const updateOrderRider = useCallback(
+    (orderId: string, rider: string) => {
+      setLocalOrders((prev) =>
+        prev.map((o) => (o.order_id === orderId ? {...o, rider} : o))
+      );
+      if (isFirebaseAdmin) {
+        void updateCloudOrderStatus(orderId, {rider});
+      }
+    },
+    [isFirebaseAdmin, updateCloudOrderStatus]
+  );
 
   const saveMenuItem = useCallback(
     (item: MenuItem) => {
@@ -1149,21 +1358,49 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
         'kitchen_queue_override' in next ||
         'kitchen_status_note' in next;
 
+      const touchesOffer =
+        'limited_offer_enabled' in next ||
+        'limited_offer_title' in next ||
+        'limited_offer_subtitle' in next ||
+        'limited_offer_code' in next ||
+        'paystack_link' in next;
+
       const stamp = new Date().toLocaleTimeString([], {
         hour: '2-digit',
         minute: '2-digit',
       });
 
-      setSettings((prev) => ({
-        ...prev,
-        ...next,
-        ...(touchesKitchen && !('kitchen_updated_at' in next)
-          ? {kitchen_updated_at: `Updated ${stamp}`}
-          : {}),
-      }));
+      setSettings((prev) => {
+        const merged = {
+          ...prev,
+          ...next,
+          ...(touchesKitchen && !('kitchen_updated_at' in next)
+            ? {kitchen_updated_at: `Updated ${stamp}`}
+            : {}),
+        };
+        if (touchesOffer && isFirebaseAdmin) {
+          void saveStorefrontBannerConfig({
+            limited_offer_enabled: merged.limited_offer_enabled !== false,
+            limited_offer_title:
+              merged.limited_offer_title ??
+              SEED_SETTINGS.limited_offer_title ??
+              '',
+            limited_offer_subtitle:
+              merged.limited_offer_subtitle ??
+              SEED_SETTINGS.limited_offer_subtitle ??
+              '',
+            limited_offer_code:
+              merged.limited_offer_code ??
+              SEED_SETTINGS.limited_offer_code ??
+              '',
+            paystack_link: merged.paystack_link ?? '',
+          });
+        }
+        return merged;
+      });
       pushToast('Settings saved', 'success');
     },
-    [pushToast]
+    [isFirebaseAdmin, saveStorefrontBannerConfig, pushToast]
   );
 
   const syncFromAppsScript = useCallback(
@@ -1192,22 +1429,42 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
 
         if (Array.isArray(json.data.menu) && json.data.menu.length > 0) {
           setMenu(
-            json.data.menu.map((row, idx) => ({
-              id: String(row.id || `M0${idx + 1}`),
-              category: String(row.category || 'Combos'),
-              name: String(row.name || ''),
-              description: String(row.description || ''),
-              price: Number(row.price || 0),
-              size: String(row.size || ''),
-              options: String(row.options || '')
-                .split(',')
-                .map((s) => s.trim())
-                .filter(Boolean),
-              image_url: String(row.image_url || ''),
-              recommended: String(row.recommended).toUpperCase() === 'TRUE' || row.recommended === true,
-              available: String(row.available).toUpperCase() !== 'FALSE' && row.available !== false,
-              sort_order: Number(row.sort_order || idx + 1),
-            }))
+            json.data.menu.map((row, idx) => {
+              const id = String(row.id || `M0${idx + 1}`);
+              const seedMatch = SEED_MENU.find((s) => s.id === id);
+              const parsedCalories =
+                row.calories !== undefined && row.calories !== ''
+                  ? Number(row.calories)
+                  : seedMatch?.nutrition?.calories;
+              const parsedWeight =
+                row.weight_grams !== undefined && row.weight_grams !== ''
+                  ? Number(row.weight_grams)
+                  : seedMatch?.nutrition?.weight_grams;
+              const nutrition =
+                typeof parsedCalories === 'number' &&
+                Number.isFinite(parsedCalories) &&
+                typeof parsedWeight === 'number' &&
+                Number.isFinite(parsedWeight)
+                  ? {calories: parsedCalories, weight_grams: parsedWeight}
+                  : seedMatch?.nutrition;
+              return {
+                id,
+                category: String(row.category || 'Combos'),
+                name: String(row.name || ''),
+                description: String(row.description || ''),
+                price: Number(row.price || 0),
+                size: String(row.size || ''),
+                ...(nutrition ? {nutrition} : {}),
+                options: String(row.options || '')
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+                image_url: String(row.image_url || ''),
+                recommended: String(row.recommended).toUpperCase() === 'TRUE' || row.recommended === true,
+                available: String(row.available).toUpperCase() !== 'FALSE' && row.available !== false,
+                sort_order: Number(row.sort_order || idx + 1),
+              };
+            })
           );
         }
 
@@ -1350,14 +1607,22 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
         if (!parsed || typeof parsed !== 'object') {
           throw new Error('Invalid backup format');
         }
-        if (Array.isArray(parsed.menu) && parsed.menu.length > 0) setMenu(parsed.menu);
+        if (Array.isArray(parsed.menu) && parsed.menu.length > 0) {
+          setMenu(
+            parsed.menu.map((m) => {
+              if (m.nutrition) return m;
+              const seedMatch = SEED_MENU.find((s) => s.id === m.id);
+              return seedMatch?.nutrition ? {...m, nutrition: seedMatch.nutrition} : m;
+            })
+          );
+        }
         if (Array.isArray(parsed.options) && parsed.options.length > 0)
           setOptions(parsed.options);
         if (Array.isArray(parsed.deliveryZones) && parsed.deliveryZones.length > 0)
           setDeliveryZones(parsed.deliveryZones);
         if (parsed.settings && typeof parsed.settings === 'object')
           setSettings({...SEED_SETTINGS, ...parsed.settings});
-        if (Array.isArray(parsed.orders)) setOrders(parsed.orders);
+        if (Array.isArray(parsed.orders)) setLocalOrders(parsed.orders);
         if (Array.isArray(parsed.customers)) setCustomers(parsed.customers);
         if (Array.isArray(parsed.reviews)) setReviews(parsed.reviews);
         if (Array.isArray(parsed.promotions)) setPromotions(parsed.promotions);
@@ -1377,7 +1642,7 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
     setOptions(SEED_OPTIONS);
     setDeliveryZones(SEED_DELIVERY_ZONES);
     setSettings(SEED_SETTINGS);
-    setOrders(SEED_ORDERS);
+    setLocalOrders(SEED_ORDERS);
     setCustomers(SEED_CUSTOMERS);
     setReviews(SEED_REVIEWS);
     setPromotions(SEED_PROMOTIONS);

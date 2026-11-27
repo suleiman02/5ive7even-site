@@ -25,18 +25,18 @@ interface HeroSectionProps {
 const SHOWCASE_SLIDES = [
   {
     src: '/assets/images/platter_combo.jpg',
-    title: 'Large Combo',
-    detail: 'Fries and yam together, about 650 g',
+    title: 'Large Combo · 650 g',
+    detail: 'Fries and yam together (650 g) with house dip',
   },
   {
     src: '/assets/images/yam_combo.jpg',
-    title: 'Medium Combo · Yam',
-    detail: 'Fried yam with the sweet touch, about 400 g',
+    title: 'Medium Combo · 400 g',
+    detail: 'Fried yam with the sweet touch (400 g)',
   },
   {
     src: '/assets/images/fries_combo.jpg',
-    title: 'Small Combo · Fries',
-    detail: 'Crispy golden fries, about 250 g',
+    title: 'Small Combo · 250 g',
+    detail: 'Crispy golden fries (250 g) cooked hot to order',
   },
 ];
 

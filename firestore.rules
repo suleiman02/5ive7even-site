@@ -1,0 +1,215 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && request.auth.token.email == '5ive7even0@gmail.com';
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'email', 'phone', 'photoURL', 'defaultAddress', 'createdAt', 'updatedAt']) &&
+        data.uid is string && data.uid == userId && data.uid == request.auth.uid &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        (!data.keys().hasAny(['phone']) || (data.phone is string && data.phone.size() <= 24)) &&
+        (!data.keys().hasAny(['photoURL']) || (data.photoURL is string && data.photoURL.size() <= 500)) &&
+        (!data.keys().hasAny(['defaultAddress']) || (data.defaultAddress is string && data.defaultAddress.size() <= 250)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSavedCard(data, userId, cardId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'brand', 'last4', 'expiryMonth', 'expiryYear',
+          'cardholderName', 'isDefault', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'userId', 'brand', 'last4', 'expiryMonth', 'expiryYear',
+          'cardholderName', 'isDefault', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == cardId &&
+        data.userId is string && data.userId == userId && data.userId == request.auth.uid &&
+        data.brand in ['Visa', 'Mastercard', 'Verve', 'Amex', 'Card'] &&
+        data.last4 is string && data.last4.size() == 4 && data.last4.matches('^[0-9]{4}$') &&
+        data.expiryMonth is string && data.expiryMonth.size() == 2 && data.expiryMonth.matches('^(0[1-9]|1[0-2])$') &&
+        data.expiryYear is string && data.expiryYear.size() == 2 && data.expiryYear.matches('^[0-9]{2}$') &&
+        data.cardholderName is string && data.cardholderName.size() >= 2 && data.cardholderName.size() <= 80 &&
+        data.isDefault is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrder(data, orderId) {
+      return data.keys().hasAll([
+          'order_id', 'userId', 'date_time', 'customer_name', 'phone', 'items',
+          'subtotal', 'delivery_fee', 'total', 'address', 'latitude', 'longitude',
+          'map_link', 'payment_status', 'order_status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'order_id', 'userId', 'userEmail', 'date_time', 'customer_name', 'phone', 'items',
+          'subtotal', 'delivery_fee', 'total', 'address', 'latitude', 'longitude',
+          'map_link', 'notes', 'payment_status', 'payment_reference', 'payment_method_label',
+          'order_status', 'rider', 'delivered_at', 'allergy_confirmed', 'health_notes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.order_id is string && data.order_id == orderId && data.order_id.size() <= 40 &&
+        data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        (!data.keys().hasAny(['userEmail']) || (data.userEmail is string && data.userEmail.size() <= 160)) &&
+        data.date_time is string && data.date_time.size() >= 4 && data.date_time.size() <= 32 &&
+        data.customer_name is string && data.customer_name.size() >= 1 && data.customer_name.size() <= 100 &&
+        data.phone is string && data.phone.size() >= 5 && data.phone.size() <= 25 &&
+        data.items is string && data.items.size() >= 1 && data.items.size() <= 2000 &&
+        data.subtotal is number && data.subtotal >= 0 &&
+        data.delivery_fee is number && data.delivery_fee >= 0 &&
+        data.total is number && data.total >= 0 &&
+        data.address is string && data.address.size() >= 2 && data.address.size() <= 300 &&
+        data.latitude is number &&
+        data.longitude is number &&
+        data.map_link is string && data.map_link.size() <= 250 &&
+        (!data.keys().hasAny(['notes']) || (data.notes is string && data.notes.size() <= 500)) &&
+        data.payment_status in ['Pending', 'Paid', 'Refunded'] &&
+        (!data.keys().hasAny(['payment_reference']) || (data.payment_reference is string && data.payment_reference.size() <= 100)) &&
+        (!data.keys().hasAny(['payment_method_label']) || (data.payment_method_label is string && data.payment_method_label.size() <= 60)) &&
+        data.order_status in ['New', 'Confirmed', 'Cooking', 'Out for delivery', 'Delivered', 'Cancelled'] &&
+        (!data.keys().hasAny(['rider']) || (data.rider is string && data.rider.size() <= 100)) &&
+        (!data.keys().hasAny(['delivered_at']) || (data.delivered_at is string && data.delivered_at.size() <= 40)) &&
+        (!data.keys().hasAny(['allergy_confirmed']) || data.allergy_confirmed is bool) &&
+        (!data.keys().hasAny(['health_notes']) || (data.health_notes is string && data.health_notes.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStorefrontConfig(data) {
+      return data.keys().hasAll([
+          'limited_offer_enabled', 'limited_offer_title', 'limited_offer_subtitle',
+          'limited_offer_code', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'limited_offer_enabled', 'limited_offer_title', 'limited_offer_subtitle',
+          'limited_offer_code', 'paystack_link', 'updatedAt'
+        ]) &&
+        data.limited_offer_enabled is bool &&
+        data.limited_offer_title is string && data.limited_offer_title.size() <= 120 &&
+        data.limited_offer_subtitle is string && data.limited_offer_subtitle.size() <= 240 &&
+        data.limited_offer_code is string && data.limited_offer_code.size() <= 32 &&
+        (!data.keys().hasAny(['paystack_link']) || (data.paystack_link is string && data.paystack_link.size() <= 300 && (data.paystack_link == '' || data.paystack_link.matches('^https://.*')))) &&
+        data.updatedAt is timestamp;
+    }
+
+    // Connection diagnostic check document
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // Private User Profiles & Masked Saved Payment Cards
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName', 'email', 'phone', 'photoURL', 'defaultAddress', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /savedCards/{cardId} {
+        allow get: if isValidId(userId) && isValidId(cardId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId) && isValidId(cardId) &&
+          isOwner(userId) &&
+          isValidSavedCard(incoming(), userId, cardId) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(cardId) &&
+          isOwner(userId) &&
+          isValidSavedCard(incoming(), userId, cardId) &&
+          incoming().id == existing().id &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['isDefault', 'cardholderName', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(cardId) && isOwner(userId);
+      }
+    }
+
+    // Customer Orders (Order History & Tracking)
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && (isOwner(existing().userId) || isAdmin());
+      allow list: if isVerifiedUser() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(orderId) &&
+        isVerifiedUser() &&
+        isValidOrder(incoming(), orderId) &&
+        incoming().userId == request.auth.uid &&
+        incoming().order_status == 'New' &&
+        incoming().payment_status == 'Pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId) &&
+        isVerifiedUser() &&
+        isValidOrder(incoming(), orderId) &&
+        incoming().order_id == existing().order_id &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(existing().userId) &&
+            existing().order_status != 'Delivered' &&
+            existing().order_status != 'Cancelled' &&
+            incoming().payment_status in ['Pending', 'Paid'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'payment_status', 'payment_reference', 'payment_method_label', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isValidId(orderId) && isAdmin();
+    }
+
+    // Public Storefront Config (Limited Time Offer Banner)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId);
+      allow create, update: if isValidId(settingId) &&
+        isAdmin() &&
+        isValidStorefrontConfig(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+  }
+}

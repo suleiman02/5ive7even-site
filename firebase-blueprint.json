@@ -1,0 +1,317 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated customer profile information (PII isolated to owner or admin).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Customer full name",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Customer email address",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "description": "Customer phone or WhatsApp number",
+          "maxLength": 24
+        },
+        "photoURL": {
+          "type": "string",
+          "description": "Profile avatar URL",
+          "maxLength": 500
+        },
+        "defaultAddress": {
+          "type": "string",
+          "description": "Default delivery street address",
+          "maxLength": 250
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "SavedCard": {
+      "title": "SavedCard",
+      "description": "Masked payment card summary saved for faster checkout (no full PAN or CVV stored).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Card document ID",
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "brand": {
+          "type": "string",
+          "enum": ["Visa", "Mastercard", "Verve", "Amex", "Card"],
+          "description": "Card network brand"
+        },
+        "last4": {
+          "type": "string",
+          "description": "Last 4 digits of card",
+          "minLength": 4,
+          "maxLength": 4,
+          "pattern": "^[0-9]{4}$"
+        },
+        "expiryMonth": {
+          "type": "string",
+          "description": "Two-digit expiry month",
+          "minLength": 2,
+          "maxLength": 2,
+          "pattern": "^(0[1-9]|1[0-2])$"
+        },
+        "expiryYear": {
+          "type": "string",
+          "description": "Two-digit expiry year",
+          "minLength": 2,
+          "maxLength": 2,
+          "pattern": "^[0-9]{2}$"
+        },
+        "cardholderName": {
+          "type": "string",
+          "description": "Name printed on card",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "isDefault": {
+          "type": "boolean",
+          "description": "Whether this card is preselected at checkout"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp"
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "brand",
+        "last4",
+        "expiryMonth",
+        "expiryYear",
+        "cardholderName",
+        "isDefault",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Customer food order synced for persistent Order History and live tracking.",
+      "type": "object",
+      "properties": {
+        "order_id": {
+          "type": "string",
+          "description": "Unique order identifier",
+          "maxLength": 40,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Customer Firebase Auth UID",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userEmail": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "date_time": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "customer_name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 25
+        },
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "delivery_fee": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        },
+        "address": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 300
+        },
+        "latitude": {
+          "type": "number"
+        },
+        "longitude": {
+          "type": "number"
+        },
+        "map_link": {
+          "type": "string",
+          "maxLength": 250
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "payment_status": {
+          "type": "string",
+          "enum": ["Pending", "Paid", "Refunded"]
+        },
+        "payment_reference": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "payment_method_label": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "order_status": {
+          "type": "string",
+          "enum": ["New", "Confirmed", "Cooking", "Out for delivery", "Delivered", "Cancelled"]
+        },
+        "rider": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "delivered_at": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "allergy_confirmed": {
+          "type": "boolean"
+        },
+        "health_notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "order_id",
+        "userId",
+        "date_time",
+        "customer_name",
+        "phone",
+        "items",
+        "subtotal",
+        "delivery_fee",
+        "total",
+        "address",
+        "latitude",
+        "longitude",
+        "map_link",
+        "payment_status",
+        "order_status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StorefrontConfig": {
+      "title": "StorefrontConfig",
+      "description": "Public storefront banner & offer configuration managed by admin.",
+      "type": "object",
+      "properties": {
+        "limited_offer_enabled": {
+          "type": "boolean"
+        },
+        "limited_offer_title": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "limited_offer_subtitle": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "limited_offer_code": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "paystack_link": {
+          "type": "string",
+          "maxLength": 300,
+          "description": "Public HTTPS Paystack checkout page URL configured by admin"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "limited_offer_enabled",
+        "limited_offer_title",
+        "limited_offer_subtitle",
+        "limited_offer_code",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private authenticated user profile document."
+    },
+    "/users/{userId}/savedCards/{cardId}": {
+      "schema": { "$ref": "#/entities/SavedCard" },
+      "description": "Owner-only masked payment cards saved for future checkout."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Authenticated customer order records for cross-device order history and tracking."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StorefrontConfig" },
+      "description": "Public storefront configuration (Limited Time Offer toggle & copy)."
+    }
+  }
+}

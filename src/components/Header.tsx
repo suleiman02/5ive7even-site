@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import {AnimatePresence, motion} from 'motion/react';
-import {Compass, Home, Megaphone, ShoppingBag, UtensilsCrossed, X} from 'lucide-react';
+import {Compass, Home, Megaphone, ShoppingBag, User, UtensilsCrossed, X} from 'lucide-react';
+import {useAuth} from '../context/AuthContext';
 import {useStore} from '../context/StoreContext';
 import {vibrateTap} from '../utils/haptics';
 import {BrandLogo} from './BrandLogo';
@@ -8,6 +9,7 @@ import {BrandLogo} from './BrandLogo';
 interface HeaderProps {
   onOpenCart: () => void;
   onOrderNow: () => void;
+  onOpenAccount: () => void;
   activeSection: string;
   onNavigate: (sectionId: string) => void;
 }
@@ -17,9 +19,11 @@ const ANNOUNCEMENT_DURATION_MS = 6000;
 export function Header({
   onOpenCart,
   onOrderNow,
+  onOpenAccount,
   activeSection,
   onNavigate,
 }: HeaderProps) {
+  const {user, profile} = useAuth();
   const {settings, cart} = useStore();
   const [bannerVisible, setBannerVisible] = useState(false);
 
@@ -138,8 +142,34 @@ export function Header({
             })}
           </nav>
 
-          {/* Zone 3: 1 Primary Action */}
-          <div className="flex items-center shrink-0">
+          {/* Zone 3: Account + Primary Action */}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                vibrateTap();
+                onOpenAccount();
+              }}
+              aria-label={user ? 'Open account and order history' : 'Sign in to account'}
+              className="inline-flex items-center justify-center gap-2 min-h-[40px] px-3 py-1.5 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 border border-zinc-900/10 dark:border-white/15 text-zinc-800 dark:text-zinc-200 hover:border-amber-500/50 transition-colors"
+            >
+              {user?.photoURL ? (
+                <img
+                  src={user.photoURL}
+                  alt={profile?.displayName || user.displayName || 'Account'}
+                  referrerPolicy="no-referrer"
+                  className="w-5 h-5 rounded-full object-cover"
+                />
+              ) : (
+                <User className="w-4 h-4 text-amber-500" />
+              )}
+              <span className="hidden sm:inline max-w-[90px] truncate">
+                {user
+                  ? (profile?.displayName || user.displayName || 'Account').split(' ')[0]
+                  : 'Sign In'}
+              </span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -169,7 +199,7 @@ export function Header({
         aria-label="Mobile quick navigation"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 pb-safe bg-[#FAF9F7]/95 dark:bg-[#0A0A0B]/95 backdrop-blur-md border-t border-zinc-900/[0.08] dark:border-white/[0.08]"
       >
-        <div className="grid grid-cols-4 h-full max-w-md mx-auto">
+        <div className="grid grid-cols-5 h-full max-w-md mx-auto">
           <button
             type="button"
             onClick={() => onNavigate('home')}
@@ -204,7 +234,18 @@ export function Header({
             }`}
           >
             <Compass className="w-5 h-5" />
-            <span>Track</span>
+            <span>Orders</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              vibrateTap();
+              onOpenAccount();
+            }}
+            className="min-h-[44px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium text-zinc-500 dark:text-zinc-400 hover:text-amber-500 transition-colors"
+          >
+            <User className="w-5 h-5" />
+            <span>{user ? 'Account' : 'Sign In'}</span>
           </button>
           <button
             type="button"

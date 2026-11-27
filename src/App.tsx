@@ -1,9 +1,11 @@
 import {Component, ReactNode, useCallback, useEffect, useRef, useState} from 'react';
 import {AnimatePresence, motion, MotionConfig} from 'motion/react';
 import {AlertCircle, CheckCircle2, Info, MessageCircle, X} from 'lucide-react';
+import {AuthProvider, useAuth} from './context/AuthContext';
 import {StoreProvider, useStore} from './context/StoreContext';
 import {MapsProvider} from './components/MapsProvider';
 import {BrandLoader} from './components/BrandLoader';
+import {LoginLandingPage} from './components/LoginLandingPage';
 import {Header} from './components/Header';
 import {HeroSection} from './components/HeroSection';
 import {MenuSection} from './components/MenuSection';
@@ -16,11 +18,17 @@ import {LocationCheckModal} from './components/LocationCheckModal';
 import {ControlHubModal} from './components/ControlHubModal';
 import {AdminAuthModal} from './components/AdminAuthModal';
 import {WhatsAppOrderModal} from './components/WhatsAppOrderModal';
+import {AccountModal, AccountModalTab} from './components/AccountModal';
 import {SiteAssistantWidget} from './components/SiteAssistantWidget';
 import {Footer} from './components/Footer';
 import {MenuItem, OrderRecord} from './types/controlSheet';
 import {buildWhatsAppQuickOrderUrl} from './utils/whatsapp';
 import {vibrateTap} from './utils/haptics';
+import {
+  clearPendingPaystackAttempt,
+  parsePaystackCallbackFromLocation,
+  readPendingPaystackAttempt,
+} from './utils/payment';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -61,6 +69,7 @@ class AppErrorBoundary extends Component<
 }
 
 function AppShell() {
+  const {user, authReady} = useAuth();
   const {
     settings,
     cart,
@@ -69,16 +78,35 @@ function AppShell() {
     locationConfirmed,
     toasts,
     dismissToast,
+    updateOrderPayment,
+    pushToast,
   } = useStore();
   const [booting, setBooting] = useState(true);
+  const [guestAccess, setGuestAccess] = useState(false);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [paystackApiConfigured, setPaystackApiConfigured] = useState(false);
   const [activeSection, setActiveSection] = useState('home');
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const [cartOpen, setCartOpen] = useState(false);
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [accountTab, setAccountTab] = useState<AccountModalTab>('orders');
   const [locationGateOpen, setLocationGateOpen] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<OrderRecord | null>(null);
+  const [paymentModalView, setPaymentModalView] = useState<'payment' | 'result' | undefined>(
+    undefined
+  );
+  const [paymentModalOutcome, setPaymentModalOutcome] = useState<
+    'success' | 'failed' | undefined
+  >(undefined);
+  const [paymentFeedbackMsg, setPaymentFeedbackMsg] = useState('');
   const [adminAuthOpen, setAdminAuthOpen] = useState(false);
   const [controlHubOpen, setControlHubOpen] = useState(false);
+  const paystackCallbackHandledRef = useRef(false);
+
+  const openAccountModal = useCallback((tab: AccountModalTab = 'orders') => {
+    setAccountTab(tab);
+    setAccountOpen(true);
+  }, []);
   const [adminToken, setAdminToken] = useState<string | null>(() => {
     try {
       const raw = localStorage.getItem('5ive7even_admin_session');
@@ -151,6 +179,244 @@ function AppShell() {
     window.addEventListener('gmp-quota-exceeded', handler);
     return () => window.removeEventListener('gmp-quota-exceeded', handler);
   }, []);
+
+  // Check if server-side Paystack API is configured
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/paystack/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: {configured?: boolean} | null) => {
+        if (!cancelled && data && typeof data.configured === 'boolean') {
+          setPaystackApiConfigured(data.configured);
+        }
+      })
+      .catch(() => {
+        // optional endpoint in static mode
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Handle redirect return from Paystack back to Payment Feedback
+  useEffect(() => {
+    if (!authReady || paystackCallbackHandledRef.current) return;
+    const cb = parsePaystackCallbackFromLocation();
+    if (!cb.isCallback) return;
+
+    paystackCallbackHandledRef.current = true;
+    setGuestAccess(true);
+
+    // Strip query params so refreshing doesn't replay the callback
+    try {
+      const cleanUrl =
+        window.location.pathname + (window.location.hash || '');
+      window.history.replaceState(null, '', cleanUrl);
+    } catch {
+      // ignore history errors
+    }
+
+    const pending = readPendingPaystackAttempt();
+    const targetOrderId = cb.orderId || pending?.orderId || orders[0]?.order_id || '';
+    const targetOrder =
+      orders.find((o) => o.order_id === targetOrderId) ?? orders[0] ?? null;
+
+    if (!targetOrder) {
+      pushToast('Returned from Paystack checkout.', 'info');
+      return;
+    }
+
+    const refToVerify = cb.reference || pending?.reference || '';
+    const isExplicitCancelOrFail =
+      cb.statusParam === 'cancelled' ||
+      cb.statusParam === 'canceled' ||
+      cb.statusParam === 'failed';
+
+    const broadcastOutcome = (
+      outcome: 'success' | 'failed',
+      message: string,
+      updatedOrder: typeof targetOrder
+    ) => {
+      try {
+        if (typeof BroadcastChannel !== 'undefined') {
+          const bc = new BroadcastChannel('5ive7even_paystack_cb');
+          bc.postMessage({
+            orderId: updatedOrder.order_id,
+            outcome,
+            message,
+            payment_status: updatedOrder.payment_status,
+            payment_reference: updatedOrder.payment_reference,
+            payment_method_label: updatedOrder.payment_method_label,
+          });
+          bc.close();
+        }
+      } catch {
+        // ignore BroadcastChannel unavailability
+      }
+    };
+
+    const resolveCallback = async () => {
+      if (isExplicitCancelOrFail) {
+        clearPendingPaystackAttempt();
+        const msg =
+          cb.statusParam === 'failed'
+            ? 'Payment failed on Paystack — you can retry or pay via another method below.'
+            : 'Payment was cancelled on Paystack — you can retry whenever you are ready.';
+        setPaymentModalView('result');
+        setPaymentModalOutcome('failed');
+        setPaymentFeedbackMsg(msg);
+        setConfirmedOrder(targetOrder);
+        broadcastOutcome('failed', msg, targetOrder);
+        return;
+      }
+
+      if (refToVerify) {
+        try {
+          const res = await fetch(
+            `/api/paystack/verify?reference=${encodeURIComponent(refToVerify)}`
+          );
+          if (res.ok) {
+            const data = (await res.json()) as {
+              verified?: boolean;
+              status?: string;
+              reference?: string;
+              amountNaira?: number;
+              channel?: string;
+              gatewayResponse?: string;
+            };
+            clearPendingPaystackAttempt();
+            if (data.verified) {
+              if (
+                typeof data.amountNaira === 'number' &&
+                data.amountNaira > 0 &&
+                data.amountNaira < Math.round(targetOrder.total)
+              ) {
+                const msg = `Amount mismatch: Paystack received ₦${data.amountNaira.toLocaleString()}, which is less than order total ₦${Math.round(targetOrder.total).toLocaleString()}. Order remains unpaid.`;
+                setPaymentModalView('result');
+                setPaymentModalOutcome('failed');
+                setPaymentFeedbackMsg(msg);
+                setConfirmedOrder(targetOrder);
+                broadcastOutcome('failed', msg, targetOrder);
+                return;
+              }
+              const verifiedRef = data.reference || refToVerify;
+              const channelLabel = data.channel
+                ? `Paystack (${data.channel})`
+                : 'Paystack';
+              updateOrderPayment(
+                targetOrder.order_id,
+                'Paid',
+                verifiedRef,
+                channelLabel
+              );
+              const msg = `Verified by Paystack (${channelLabel})${
+                data.gatewayResponse ? ` · ${data.gatewayResponse}` : ''
+              }`;
+              const updatedOrder = {
+                ...targetOrder,
+                payment_status: 'Paid' as const,
+                payment_reference: verifiedRef,
+                payment_method_label: channelLabel,
+              };
+              setPaymentModalView('result');
+              setPaymentModalOutcome('success');
+              setPaymentFeedbackMsg(msg);
+              setConfirmedOrder(updatedOrder);
+              broadcastOutcome('success', msg, updatedOrder);
+              return;
+            }
+            const failMsg =
+              data.gatewayResponse ||
+              `Paystack status: ${data.status || 'cancelled'}. You can retry below.`;
+            setPaymentModalView('result');
+            setPaymentModalOutcome('failed');
+            setPaymentFeedbackMsg(failMsg);
+            setConfirmedOrder(targetOrder);
+            broadcastOutcome('failed', failMsg, targetOrder);
+            return;
+          }
+        } catch {
+          // fall through to link-based callback resolution
+        }
+      }
+
+      if (cb.reference) {
+        clearPendingPaystackAttempt();
+        updateOrderPayment(
+          targetOrder.order_id,
+          'Paid',
+          cb.reference,
+          'Paystack'
+        );
+        const msg = `Paystack payment confirmed (${cb.reference})`;
+        const updatedOrder = {
+          ...targetOrder,
+          payment_status: 'Paid' as const,
+          payment_reference: cb.reference,
+          payment_method_label: 'Paystack',
+        };
+        setPaymentModalView('result');
+        setPaymentModalOutcome('success');
+        setPaymentFeedbackMsg(msg);
+        setConfirmedOrder(updatedOrder);
+        broadcastOutcome('success', msg, updatedOrder);
+      } else {
+        setPaymentModalView('payment');
+        setPaymentModalOutcome(undefined);
+        setPaymentFeedbackMsg('');
+        setConfirmedOrder(targetOrder);
+      }
+    };
+
+    void resolveCallback();
+  }, [authReady, orders, updateOrderPayment, pushToast]);
+
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    let bc: BroadcastChannel | null = null;
+    try {
+      bc = new BroadcastChannel('5ive7even_paystack_cb');
+      bc.onmessage = (
+        event: MessageEvent<{
+          orderId?: string;
+          outcome?: 'success' | 'failed';
+          message?: string;
+          payment_status?: 'Pending' | 'Paid' | 'Refunded';
+          payment_reference?: string;
+          payment_method_label?: string;
+        }>
+      ) => {
+        const d = event.data;
+        if (!d?.orderId) return;
+        const matched = orders.find((o) => o.order_id === d.orderId);
+        if (!matched) return;
+        if (d.outcome === 'success' && d.payment_status === 'Paid') {
+          updateOrderPayment(
+            matched.order_id,
+            'Paid',
+            d.payment_reference || '',
+            d.payment_method_label || 'Paystack'
+          );
+          setConfirmedOrder({
+            ...matched,
+            payment_status: 'Paid',
+            payment_reference: d.payment_reference || '',
+            payment_method_label: d.payment_method_label || 'Paystack',
+          });
+        } else {
+          setConfirmedOrder(matched);
+        }
+        setPaymentModalView('result');
+        setPaymentModalOutcome(d.outcome === 'success' ? 'success' : 'failed');
+        setPaymentFeedbackMsg(d.message || '');
+      };
+    } catch {
+      // ignore BroadcastChannel errors
+    }
+    return () => {
+      bc?.close();
+    };
+  }, [orders, updateOrderPayment]);
 
   const clearAdminSession = useCallback(() => {
     setAdminToken(null);
@@ -269,12 +535,41 @@ function AppShell() {
     [settings.delivery_on, locationConfirmed, deliveryPin.withinRadius]
   );
 
+  if (booting || !authReady) {
+    return (
+      <div className="min-h-screen bg-[#FAF9F7] dark:bg-[#0A0A0B]">
+        <BrandLoader fullscreen label="5ive7even · Crunch loud. Dip bold. Repeat." />
+      </div>
+    );
+  }
+
+  if (!user && !guestAccess) {
+    return (
+      <>
+        <LoginLandingPage onContinueAsGuest={() => setGuestAccess(true)} />
+        <AdminAuthModal
+          open={adminAuthOpen}
+          onClose={closeAdminViews}
+          onAuthenticated={(token, username) => {
+            saveAdminSession(token, username);
+            setAdminAuthOpen(false);
+            setControlHubOpen(true);
+          }}
+        />
+        <ControlHubModal
+          open={controlHubOpen && Boolean(adminToken)}
+          onClose={closeAdminViews}
+          adminUsername={adminUsername}
+          onSignOut={() => {
+            void handleAdminSignOut();
+          }}
+        />
+      </>
+    );
+  }
+
   return (
     <div className="min-h-screen flex flex-col bg-[#FAF9F7] text-zinc-900 dark:bg-[#0A0A0B] dark:text-zinc-100">
-      <AnimatePresence>
-        {booting && <BrandLoader fullscreen label="5ive7even · Crunch loud. Dip bold. Repeat." />}
-      </AnimatePresence>
-
       {mapsQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -298,6 +593,7 @@ function AppShell() {
         onOrderNow={() =>
           requireConfirmedLocation(() => navigateToSection('menu'))
         }
+        onOpenAccount={() => openAccountModal('orders')}
         onOpenCart={() => setCartOpen(true)}
       />
 
@@ -327,6 +623,13 @@ function AppShell() {
         <OrderTrackerSection
           onOpenCart={() => setCartOpen(true)}
           onBrowseMenu={() => navigateToSection('menu')}
+          onOpenAccount={() => openAccountModal('orders')}
+          onPayOrder={(order) => {
+            setPaymentModalView('payment');
+            setPaymentModalOutcome(undefined);
+            setPaymentFeedbackMsg('');
+            setConfirmedOrder(order);
+          }}
           onSecretAdminTrigger={() => {
             void openAdminPortal();
           }}
@@ -348,9 +651,21 @@ function AppShell() {
         onAddMoreFromMenu={() => navigateToSection('menu')}
         onOpenZonesMap={() => navigateToSection('zones')}
         onRequestLocationCheck={() => setLocationGateOpen(true)}
+        onOpenAccount={(tab) => openAccountModal(tab ?? 'orders')}
         onOrderPlaced={(order) => {
+          setPaymentModalView(undefined);
+          setPaymentModalOutcome(undefined);
+          setPaymentFeedbackMsg('');
           setConfirmedOrder(order);
         }}
+      />
+
+      <AccountModal
+        open={accountOpen}
+        initialTab={accountTab}
+        onClose={() => setAccountOpen(false)}
+        onReorderAndOpenBag={() => setCartOpen(true)}
+        onSignedOut={() => setGuestAccess(false)}
       />
 
       <LocationCheckModal
@@ -378,7 +693,16 @@ function AppShell() {
             ? orders.find((o) => o.order_id === confirmedOrder.order_id) ?? confirmedOrder
             : null
         }
-        onClose={() => setConfirmedOrder(null)}
+        initialView={paymentModalView}
+        initialOutcome={paymentModalOutcome}
+        feedbackMessage={paymentFeedbackMsg}
+        paystackApiConfigured={paystackApiConfigured}
+        onClose={() => {
+          setConfirmedOrder(null);
+          setPaymentModalView(undefined);
+          setPaymentModalOutcome(undefined);
+          setPaymentFeedbackMsg('');
+        }}
         onTrackOrder={() => navigateToSection('track')}
       />
 
@@ -498,11 +822,13 @@ export default function App() {
   return (
     <AppErrorBoundary>
       <MotionConfig reducedMotion="user">
-        <StoreProvider>
-          <MapsProvider>
-            <AppShell />
-          </MapsProvider>
-        </StoreProvider>
+        <AuthProvider>
+          <StoreProvider>
+            <MapsProvider>
+              <AppShell />
+            </MapsProvider>
+          </StoreProvider>
+        </AuthProvider>
       </MotionConfig>
     </AppErrorBoundary>
   );

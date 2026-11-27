@@ -1,4 +1,5 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+dotenv.config({override: true});
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -193,6 +194,114 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
+function getPaystackSecretKey(): string | null {
+  const key = (process.env.PAYSTACK_SECRET_KEY || '').trim();
+  if (
+    !key ||
+    key === 'MY_PAYSTACK_SECRET_KEY' ||
+    !/^sk_(live|test)_[a-zA-Z0-9]{12,}$/.test(key)
+  ) {
+    return null;
+  }
+  return key;
+}
+
+let paystackKeyStatusCache: {
+  key: string;
+  valid: boolean;
+  reason?: string;
+  checkedAt: number;
+} | null = null;
+
+async function validatePaystackServerKey(): Promise<{
+  configured: boolean;
+  invalidKey: boolean;
+  reason?: string;
+}> {
+  const raw = (process.env.PAYSTACK_SECRET_KEY || '').trim();
+  if (!raw || raw === 'MY_PAYSTACK_SECRET_KEY') {
+    return {configured: false, invalidKey: false};
+  }
+  const key = getPaystackSecretKey();
+  if (!key) {
+    return {
+      configured: false,
+      invalidKey: true,
+      reason: 'PAYSTACK_SECRET_KEY must be a Paystack secret key starting with sk_live_ or sk_test_.',
+    };
+  }
+
+  const now = Date.now();
+  if (
+    paystackKeyStatusCache &&
+    paystackKeyStatusCache.key === key &&
+    now - paystackKeyStatusCache.checkedAt < 5 * 60 * 1000
+  ) {
+    return {
+      configured: paystackKeyStatusCache.valid,
+      invalidKey: !paystackKeyStatusCache.valid,
+      reason: paystackKeyStatusCache.reason,
+    };
+  }
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const upstream = await fetch(
+      'https://api.paystack.co/integration/payment_session_timeout',
+      {
+        headers: {Authorization: `Bearer ${key}`},
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timer);
+
+    if (upstream.status === 401 || upstream.status === 403) {
+      const reason = 'PAYSTACK_SECRET_KEY was rejected by Paystack (invalid or revoked key).';
+      paystackKeyStatusCache = {key, valid: false, reason, checkedAt: now};
+      return {configured: false, invalidKey: true, reason};
+    }
+
+    if (upstream.ok) {
+      paystackKeyStatusCache = {key, valid: true, checkedAt: now};
+      return {configured: true, invalidKey: false};
+    }
+
+    return {configured: true, invalidKey: false};
+  } catch {
+    return {configured: true, invalidKey: false};
+  }
+}
+
+function resolveSafeAppOrigin(req: Request): string {
+  let refererOrigin = '';
+  if (typeof req.headers.referer === 'string' && req.headers.referer.trim()) {
+    try {
+      refererOrigin = new URL(req.headers.referer.trim()).origin;
+    } catch {
+      refererOrigin = '';
+    }
+  }
+  const candidates = [
+    typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '',
+    refererOrigin,
+    (process.env.APP_URL || '').trim(),
+    req.get('host') ? `${req.protocol}://${req.get('host')}` : '',
+  ];
+  for (const raw of candidates) {
+    if (!raw || raw === 'MY_APP_URL') continue;
+    try {
+      const parsed = new URL(raw);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        return parsed.origin;
+      }
+    } catch {
+      // skip invalid candidate
+    }
+  }
+  return `http://localhost:${PORT}`;
+}
+
 function buildStoreContextSummary(raw: unknown): string {
   if (!raw || typeof raw !== 'object') return 'Standard 5ive7even Abuja store settings.';
   const ctx = raw as Record<string, unknown>;
@@ -370,6 +479,265 @@ async function startServer() {
       saveAdminState();
     }
     res.json({ok: true});
+  });
+
+  app.get('/api/paystack/status', async (_req: Request, res: Response) => {
+    const status = await validatePaystackServerKey();
+    res.json(status);
+  });
+
+  app.post('/api/paystack/initialize', async (req: Request, res: Response) => {
+    const secretKey = getPaystackSecretKey();
+    if (!secretKey) {
+      const raw = (process.env.PAYSTACK_SECRET_KEY || '').trim();
+      const isBadFormat = Boolean(raw && raw !== 'MY_PAYSTACK_SECRET_KEY');
+      res.status(503).json({
+        configured: false,
+        invalidKey: isBadFormat,
+        error: isBadFormat
+          ? 'Server Paystack API key format is invalid (expected sk_live_... or sk_test_...). Update Secrets or save a Paystack Payment Link in Control Hub.'
+          : 'Paystack API key is not configured on the server.',
+      });
+      return;
+    }
+
+    const clientIp = req.ip || 'unknown';
+    if (!checkChatRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Too many payment requests right now. Please wait a moment and try again.',
+      });
+      return;
+    }
+
+    const rawOrderId =
+      typeof req.body?.orderId === 'string' ? req.body.orderId.trim() : '';
+    const orderId = rawOrderId.replace(/^#/, '');
+    if (!/^[a-zA-Z0-9_-]{2,40}$/.test(orderId)) {
+      res.status(400).json({error: 'Invalid order identifier.'});
+      return;
+    }
+
+    const total = Number(req.body?.total);
+    if (!Number.isFinite(total) || total <= 0 || total > 5_000_000) {
+      res.status(400).json({error: 'Order total must be greater than zero.'});
+      return;
+    }
+
+    const rawEmail =
+      typeof req.body?.email === 'string' ? req.body.email.trim() : '';
+    const email =
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail) && rawEmail.length <= 160
+        ? rawEmail
+        : 'guest@5ive7even.com';
+
+    const customerName =
+      typeof req.body?.customerName === 'string'
+        ? req.body.customerName.trim().slice(0, 100)
+        : '5ive7even Customer';
+    const phone =
+      typeof req.body?.phone === 'string'
+        ? req.body.phone.trim().slice(0, 25)
+        : '';
+    const items =
+      typeof req.body?.items === 'string'
+        ? req.body.items.trim().slice(0, 1000)
+        : '';
+    const address =
+      typeof req.body?.address === 'string'
+        ? req.body.address.trim().slice(0, 300)
+        : '';
+    const subtotal = Number(req.body?.subtotal) || total;
+    const deliveryFee = Number(req.body?.deliveryFee) || 0;
+
+    const allowedChannels = new Set(['card', 'bank', 'ussd', 'bank_transfer']);
+    const channels = Array.isArray(req.body?.channels)
+      ? req.body.channels.filter(
+          (ch: unknown): ch is string =>
+            typeof ch === 'string' && allowedChannels.has(ch)
+        )
+      : undefined;
+
+    const appOrigin = resolveSafeAppOrigin(req);
+    const attemptSuffix = Date.now().toString(36).toUpperCase().slice(-5);
+    const reference = `${orderId}-${attemptSuffix}`;
+    const callbackUrl = `${appOrigin}/?paystack_callback=1&order_id=${encodeURIComponent(orderId)}`;
+    const cancelActionUrl = `${appOrigin}/?paystack_callback=1&order_id=${encodeURIComponent(orderId)}&reference=${encodeURIComponent(reference)}&status=cancelled`;
+
+    try {
+      const upstream = await fetch('https://api.paystack.co/transaction/initialize', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${secretKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email,
+          amount: Math.round(total * 100),
+          currency: 'NGN',
+          reference,
+          callback_url: callbackUrl,
+          ...(channels && channels.length > 0 ? {channels} : {}),
+          metadata: {
+            cancel_action: cancelActionUrl,
+            order_id: orderId,
+            customer_name: customerName,
+            phone,
+            address,
+            items,
+            subtotal_ngn: subtotal,
+            delivery_fee_ngn: deliveryFee,
+            total_ngn: total,
+            custom_fields: [
+              {
+                display_name: 'Order ID',
+                variable_name: 'order_id',
+                value: orderId,
+              },
+              {
+                display_name: 'Customer',
+                variable_name: 'customer_name',
+                value: customerName,
+              },
+              {
+                display_name: 'Order Summary',
+                variable_name: 'items',
+                value: items.replace(/\n/g, '; ').slice(0, 200),
+              },
+            ],
+          },
+        }),
+      });
+
+      const rawBody = await upstream.text();
+      let payload: {
+        status?: boolean;
+        message?: string;
+        data?: {
+          authorization_url?: string;
+          access_code?: string;
+          reference?: string;
+        };
+      } = {};
+      try {
+        payload = JSON.parse(rawBody);
+      } catch {
+        // non-JSON upstream body
+      }
+
+      if (!upstream.ok || !payload.status || !payload.data?.authorization_url) {
+        const msg = payload.message || 'Could not initialize Paystack checkout.';
+        const isInvalidKey =
+          upstream.status === 401 || /invalid key|unauthorized/i.test(msg);
+        if (isInvalidKey) {
+          paystackKeyStatusCache = {
+            key: secretKey,
+            valid: false,
+            reason:
+              'PAYSTACK_SECRET_KEY was rejected by Paystack (invalid or revoked key).',
+            checkedAt: Date.now(),
+          };
+        }
+        res.status(502).json({
+          invalidKey: isInvalidKey,
+          error: isInvalidKey
+            ? 'Server Paystack API key is invalid or expired. Update PAYSTACK_SECRET_KEY in Secrets or use your Paystack Payment Link in Control Hub.'
+            : msg,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        authorization_url: payload.data.authorization_url,
+        access_code: payload.data.access_code || '',
+        reference: payload.data.reference || reference,
+      });
+    } catch {
+      res.status(502).json({
+        error: 'Unable to reach Paystack right now. Please try again.',
+      });
+    }
+  });
+
+  app.get('/api/paystack/verify', async (req: Request, res: Response) => {
+    const secretKey = getPaystackSecretKey();
+    if (!secretKey) {
+      res.status(503).json({
+        configured: false,
+        error: 'Paystack verification is not configured on the server.',
+      });
+      return;
+    }
+
+    const reference =
+      typeof req.query.reference === 'string' ? req.query.reference.trim() : '';
+    if (!/^[a-zA-Z0-9_-]{3,100}$/.test(reference)) {
+      res.status(400).json({error: 'Invalid transaction reference.'});
+      return;
+    }
+
+    try {
+      const upstream = await fetch(
+        `https://api.paystack.co/transaction/verify/${encodeURIComponent(reference)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${secretKey}`,
+          },
+        }
+      );
+
+      const rawBody = await upstream.text();
+      let payload: {
+        status?: boolean;
+        message?: string;
+        data?: {
+          status?: string;
+          reference?: string;
+          amount?: number;
+          channel?: string;
+          gateway_response?: string;
+          paid_at?: string;
+          metadata?: {order_id?: string};
+        };
+      } = {};
+      try {
+        payload = JSON.parse(rawBody);
+      } catch {
+        // non-JSON upstream body
+      }
+
+      if (!upstream.ok || !payload.status || !payload.data) {
+        const msg = payload.message || 'Could not verify Paystack transaction.';
+        const isInvalidKey =
+          upstream.status === 401 || /invalid key|unauthorized/i.test(msg);
+        res.status(502).json({
+          verified: false,
+          invalidKey: isInvalidKey,
+          error: isInvalidKey
+            ? 'Server Paystack API key is invalid or expired.'
+            : msg,
+        });
+        return;
+      }
+
+      const d = payload.data;
+      res.json({
+        ok: true,
+        verified: d.status === 'success',
+        status: d.status || 'unknown',
+        reference: d.reference || reference,
+        amountNaira: Math.round((Number(d.amount) || 0) / 100),
+        channel: d.channel || 'card',
+        gatewayResponse: d.gateway_response || '',
+        paidAt: d.paid_at || '',
+        orderId: String(d.metadata?.order_id || ''),
+      });
+    } catch {
+      res.status(502).json({
+        verified: false,
+        error: 'Unable to verify transaction with Paystack right now.',
+      });
+    }
   });
 
   app.post('/api/chat', async (req: Request, res: Response) => {

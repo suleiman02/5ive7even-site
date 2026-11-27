@@ -1,31 +1,31 @@
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import {
-  Award,
-  Bike,
   Check,
   Clock,
+  CreditCard,
   ExternalLink,
   Flame,
   History,
+  LogIn,
   MessageCircle,
   RotateCcw,
   Search,
+  ShieldCheck,
+  Timer,
   UtensilsCrossed,
 } from 'lucide-react';
-import {
-  LOYALTY_REWARD_POINTS,
-  LOYALTY_REWARD_VALUE,
-  LOYALTY_STAMP_GOAL,
-  useStore,
-} from '../context/StoreContext';
+import {useAuth} from '../context/AuthContext';
+import {useStore} from '../context/StoreContext';
 import {OrderRecord, OrderStatus} from '../types/controlSheet';
-import {formatNaira, todayIsoDate} from '../utils/geo';
+import {formatNaira} from '../utils/geo';
 import {vibrateAdd} from '../utils/haptics';
 import {buildWhatsAppOrderUrl} from '../utils/whatsapp';
 
 interface OrderTrackerSectionProps {
   onOpenCart?: () => void;
   onBrowseMenu?: () => void;
+  onOpenAccount?: () => void;
+  onPayOrder?: (order: OrderRecord) => void;
   onSecretAdminTrigger?: () => void;
 }
 
@@ -37,28 +37,27 @@ const PROGRESS_STEPS: Array<{status: OrderStatus; label: string; hint: string}> 
   {status: 'Delivered', label: 'Delivered', hint: 'Enjoy hot and fresh'},
 ];
 
+function formatCountdownMMSS(totalSeconds: number): string {
+  const clamped = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(clamped / 60);
+  const secs = clamped % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 export function OrderTrackerSection({
   onOpenCart,
   onBrowseMenu,
+  onOpenAccount,
+  onPayOrder,
   onSecretAdminTrigger,
 }: OrderTrackerSectionProps) {
-  const {
-    orders,
-    settings,
-    activeCustomerPhone,
-    setActiveCustomerPhone,
-    getCustomerLoyalty,
-    reorderFromOrder,
-  } = useStore();
+  const {user} = useAuth();
+  const {orders, settings, reorderFromOrder} = useStore();
 
   const [lookupId, setLookupId] = useState<string>('');
   const [selectedOrderId, setSelectedOrderId] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Active' | 'Delivered'>('All');
-
-  const loyaltySummary = useMemo(
-    () => getCustomerLoyalty(activeCustomerPhone),
-    [getCustomerLoyalty, activeCustomerPhone]
-  );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   const filteredOrders = useMemo(() => {
     const q = lookupId.trim().toLowerCase();
@@ -87,53 +86,64 @@ export function OrderTrackerSection({
     return filteredOrders[0] ?? orders[0];
   }, [orders, filteredOrders, selectedOrderId]);
 
+  const isCountingDown =
+    activeOrder?.order_status === 'Confirmed' ||
+    activeOrder?.order_status === 'Cooking';
+
+  useEffect(() => {
+    if (!isCountingDown) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isCountingDown, activeOrder?.order_id, activeOrder?.order_status]);
+
+  const prepMinutes = Math.max(5, Number(settings.kitchen_prep_minutes || 15));
+  const prepCountdown = useMemo(() => {
+    if (!activeOrder) return null;
+    const totalSec = prepMinutes * 60;
+    const fallbackStart = Date.parse(activeOrder.date_time.replace(' ', 'T'));
+    const startMs =
+      activeOrder.prep_started_at && activeOrder.prep_started_at > 0
+        ? activeOrder.prep_started_at
+        : Number.isNaN(fallbackStart)
+          ? nowMs
+          : fallbackStart;
+    const elapsedSec = Math.max(0, Math.floor((nowMs - startMs) / 1000));
+    const remainingSec = Math.max(0, totalSec - elapsedSec);
+    const progressPct = Math.min(100, Math.max(0, Math.round((elapsedSec / totalSec) * 100)));
+    const readyAtDate = new Date(startMs + totalSec * 1000);
+    const readyAtLabel = readyAtDate.toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+    return {
+      totalSec,
+      remainingSec,
+      progressPct,
+      readyAtLabel,
+      formattedRemaining: formatCountdownMMSS(remainingSec),
+    };
+  }, [activeOrder, prepMinutes, nowMs]);
+
   const activeStepIdx = useMemo(() => {
     if (!activeOrder) return 0;
     if (activeOrder.order_status === 'Cancelled') return -1;
     return PROGRESS_STEPS.findIndex((s) => s.status === activeOrder.order_status);
   }, [activeOrder]);
 
-  const stampsInCycle = loyaltySummary.stamps % LOYALTY_STAMP_GOAL;
-  const filledStamps =
-    loyaltySummary.stamps > 0 && stampsInCycle === 0
-      ? LOYALTY_STAMP_GOAL
-      : stampsInCycle;
-  const stampProgressPct = Math.min(
-    100,
-    Math.round((filledStamps / LOYALTY_STAMP_GOAL) * 100)
-  );
-
-  const kitchenStats = useMemo(() => {
-    const inKitchen = orders.filter(
-      (o) =>
-        o.order_status === 'New' ||
-        o.order_status === 'Confirmed' ||
-        o.order_status === 'Cooking'
-    ).length;
-    const outForDelivery = orders.filter(
-      (o) => o.order_status === 'Out for delivery'
-    ).length;
-    const today = todayIsoDate();
-    const deliveredToday = orders.filter(
-      (o) => o.order_status === 'Delivered' && o.date_time.startsWith(today)
-    ).length;
-    const displayedQueue =
-      settings.kitchen_queue_override !== null &&
-      settings.kitchen_queue_override !== undefined
-        ? settings.kitchen_queue_override
-        : inKitchen;
-    return {
-      displayedQueue,
-      outForDelivery,
-      deliveredToday,
-    };
-  }, [orders, settings.kitchen_queue_override]);
-
   const handleReorder = (order: OrderRecord) => {
     vibrateAdd();
     reorderFromOrder(order);
     if (onOpenCart) onOpenCart();
   };
+
+  const ringRadius = 26;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = prepCountdown
+    ? ringCircumference * (1 - prepCountdown.progressPct / 100)
+    : 0;
 
   return (
     <section
@@ -145,10 +155,10 @@ export function OrderTrackerSection({
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
             <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950 dark:text-white">
-              Order History, Tracking &amp; Loyalty
+              Order History &amp; Live Tracking
             </h2>
             <p className="text-sm text-zinc-600 dark:text-zinc-400 mt-1">
-              Check past orders, track live kitchen status, quick-reorder in one tap, or view your 7-order loyalty progress.
+              Follow your live prep countdown once confirmed, check past orders, or quick-reorder in one tap.
             </p>
           </div>
 
@@ -179,160 +189,42 @@ export function OrderTrackerSection({
           </div>
         </div>
 
-        {/* Live Kitchen Queue Update (Customer-Facing Trust & Loyalty Board) */}
-        {settings.kitchen_queue_enabled && (
-          <div className="rounded-2xl p-5 sm:p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08] space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <Flame className="w-4 h-4 text-amber-500 shrink-0" />
-                <div>
-                  <h3 className="font-display text-base font-semibold text-zinc-950 dark:text-white">
-                    Live Kitchen Queue Update
-                  </h3>
-                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                    {settings.kitchen_status_note}
-                  </p>
-                </div>
-              </div>
-
-              <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                {settings.kitchen_updated_at || 'Live'}
-              </span>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-3 border-t border-zinc-900/[0.06] dark:border-white/[0.06]">
-              <div>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Kitchen Pace
-                </p>
-                <p className="font-display text-base font-bold text-amber-600 dark:text-amber-400 mt-0.5">
-                  {settings.kitchen_load_status}
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Orders in Kitchen
-                </p>
-                <p className="font-mono text-base font-bold text-zinc-950 dark:text-white tabular-nums mt-0.5">
-                  {kitchenStats.displayedQueue} active
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  Fresh Fry Prep
-                </p>
-                <p className="font-mono text-base font-bold text-zinc-950 dark:text-white tabular-nums mt-0.5">
-                  ~{settings.kitchen_prep_minutes} mins
-                </p>
-              </div>
-              <div>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 flex items-center gap-1">
-                  <Bike className="w-3 h-3 text-amber-500" />
-                  <span>Out / Delivered Today</span>
-                </p>
-                <p className="font-mono text-base font-bold text-zinc-950 dark:text-white tabular-nums mt-0.5">
-                  {kitchenStats.outForDelivery} / {kitchenStats.deliveredToday}
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Loyalty Card (7 Delivered Orders) */}
-        {settings.loyalty_enabled && (
-          <div className="rounded-2xl p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08] grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
-            <div className="lg:col-span-5 space-y-3">
-              <div className="flex items-center gap-2">
-                <Award className="w-4 h-4 text-amber-500" />
-                <h3 className="font-display text-base font-semibold text-zinc-950 dark:text-white">
-                  5ive7even 7-Order Loyalty Card
-                </h3>
-              </div>
-              <p className="text-xs text-zinc-600 dark:text-zinc-400 leading-relaxed">
-                Every delivered order unlocks <strong className="text-zinc-950 dark:text-white">1 stamp</strong> plus 50 points per ₦1,000 spent. Reach{' '}
-                <span className="font-mono font-semibold text-zinc-950 dark:text-zinc-200">
-                  {LOYALTY_STAMP_GOAL} delivered orders
-                </span>{' '}
-                (or {LOYALTY_REWARD_POINTS} pts) for{' '}
-                <span className="font-mono font-semibold text-amber-600 dark:text-amber-400">
-                  {formatNaira(LOYALTY_REWARD_VALUE)} off
-                </span>
-                .
+        {/* Account Sync Banner for Persistent Order History */}
+        <div className="rounded-2xl p-4 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                user
+                  ? 'bg-emerald-500/15 text-emerald-500'
+                  : 'bg-amber-500/15 text-amber-500'
+              }`}
+            >
+              {user ? <ShieldCheck className="w-4 h-4" /> : <History className="w-4 h-4" />}
+            </span>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-zinc-950 dark:text-white truncate">
+                {user
+                  ? `Order History synced to ${user.email}`
+                  : 'Sign in to sync your Order History & saved cards'}
               </p>
-              <div className="flex items-center gap-2">
-                <input
-                  type="tel"
-                  value={activeCustomerPhone}
-                  onChange={(e) => setActiveCustomerPhone(e.target.value)}
-                  placeholder="Enter your phone to load loyalty"
-                  aria-label="Loyalty phone number"
-                  className="flex-1 min-h-[42px] px-3.5 rounded-xl text-xs font-mono bg-zinc-50 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white focus:border-amber-500 focus:outline-none"
-                />
-              </div>
-            </div>
-
-            <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-4">
-              {/* Points & Tier */}
-              <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-900/[0.06] dark:border-white/[0.08] space-y-2.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-zinc-500 dark:text-zinc-400">
-                    Tier: <strong className="text-zinc-950 dark:text-white">{loyaltySummary.tier}</strong>
-                  </span>
-                  <span className="font-mono font-semibold text-amber-600 dark:text-amber-400 tabular-nums">
-                    {loyaltySummary.points} pts
-                  </span>
-                </div>
-                <div className="w-full h-2 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
-                  <div
-                    style={{width: `${stampProgressPct}%`}}
-                    className="h-full bg-amber-500 transition-all duration-300"
-                  />
-                </div>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
-                  {loyaltySummary.rewardAvailable
-                    ? `Reward unlocked: ${formatNaira(LOYALTY_REWARD_VALUE)} off ready in your bag`
-                    : `${LOYALTY_STAMP_GOAL - filledStamps} more delivered ${LOYALTY_STAMP_GOAL - filledStamps === 1 ? 'order' : 'orders'} to unlock ${formatNaira(LOYALTY_REWARD_VALUE)} off`}
-                </p>
-              </div>
-
-              {/* 7-Order Stamp Progress */}
-              <div className="p-4 rounded-xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-900/[0.06] dark:border-white/[0.08] space-y-2.5">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-zinc-500 dark:text-zinc-400">
-                    Delivered Stamps
-                  </span>
-                  <span className="font-mono text-zinc-950 dark:text-white tabular-nums">
-                    {filledStamps} / {LOYALTY_STAMP_GOAL}
-                  </span>
-                </div>
-                <div className="grid grid-cols-7 gap-1.5">
-                  {[1, 2, 3, 4, 5, 6, 7].map((slot) => {
-                    const filled = slot <= filledStamps;
-                    return (
-                      <span
-                        key={slot}
-                        className={`h-8 rounded-lg flex items-center justify-center font-mono text-xs font-bold border transition-colors ${
-                          filled
-                            ? 'bg-amber-500 border-amber-500 text-zinc-950'
-                            : 'border-zinc-300 dark:border-zinc-700 text-zinc-400'
-                        }`}
-                      >
-                        {filled ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : slot}
-                      </span>
-                    );
-                  })}
-                </div>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {loyaltySummary.pendingOrders > 0
-                    ? `${loyaltySummary.pendingOrders} active ${loyaltySummary.pendingOrders === 1 ? 'order' : 'orders'} will credit on delivery`
-                    : loyaltySummary.name
-                      ? `Member: ${loyaltySummary.name} · ${loyaltySummary.stamps} delivered total`
-                      : 'Stamps credit automatically once an order is delivered'}
-                </p>
-              </div>
+              <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                {user
+                  ? 'Your past orders, payment records, loyalty stamps, and 1-tap reorders follow your account across devices.'
+                  : 'Sign in with Google to save past orders, delivery pins, and cards across sessions.'}
+              </p>
             </div>
           </div>
-        )}
+          {onOpenAccount && (
+            <button
+              type="button"
+              onClick={onOpenAccount}
+              className="inline-flex items-center justify-center gap-1.5 min-h-[38px] px-4 rounded-xl text-xs font-semibold whitespace-nowrap shrink-0 bg-amber-500 text-zinc-950 hover:bg-amber-400 transition-colors"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>{user ? 'Open Account' : 'Sign In'}</span>
+            </button>
+          )}
+        </div>
 
         {/* Order History & Live Tracker */}
         {orders.length === 0 ? (
@@ -344,7 +236,7 @@ export function OrderTrackerSection({
               No orders placed yet
             </h3>
             <p className="text-xs text-zinc-500 dark:text-zinc-400 max-w-sm mx-auto">
-              Once you place an order, your receipt, live kitchen steps, loyalty points, and one-tap reorder history will appear right here.
+              Once you place an order, your receipt, estimated kitchen prep countdown, and one-tap reorder history will appear right here.
             </p>
             {onBrowseMenu && (
               <button
@@ -443,7 +335,7 @@ export function OrderTrackerSection({
               )}
             </div>
 
-            {/* Right: Selected Order Live Timeline & Receipt (No Redundant Map) */}
+            {/* Right: Selected Order Live Timeline, Visual Prep Countdown & Receipt */}
             {activeOrder && (
               <div className="lg:col-span-7 rounded-2xl p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08] space-y-6">
                 <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-zinc-900/[0.06] dark:border-white/[0.06]">
@@ -471,6 +363,137 @@ export function OrderTrackerSection({
                     </p>
                   </div>
                 </div>
+
+                {/* Visual Estimated Preparation Countdown Timer */}
+                {activeOrder.order_status === 'New' && (
+                  <div className="p-4 rounded-2xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-900/[0.08] dark:border-white/[0.08] flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-11 h-11 rounded-2xl bg-amber-500/15 text-amber-500 flex items-center justify-center shrink-0">
+                        <Timer className="w-5 h-5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-zinc-950 dark:text-white">
+                          Waiting for Kitchen Confirmation
+                        </p>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400 mt-0.5">
+                          Your {prepMinutes}-minute prep countdown starts as soon as the kitchen confirms this order.
+                        </p>
+                      </div>
+                    </div>
+                    <span className="font-mono text-sm font-bold text-amber-600 dark:text-amber-400 tabular-nums shrink-0">
+                      ~{prepMinutes}:00
+                    </span>
+                  </div>
+                )}
+
+                {isCountingDown && prepCountdown && (
+                  <div className="p-4 sm:p-5 rounded-2xl bg-amber-500/10 border border-amber-500/35 space-y-3.5">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        {/* Circular SVG Ring Timer */}
+                        <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+                          <svg
+                            viewBox="0 0 64 64"
+                            className="w-full h-full -rotate-90"
+                            aria-hidden="true"
+                          >
+                            <circle
+                              cx="32"
+                              cy="32"
+                              r={ringRadius}
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="5"
+                              className="text-amber-500/20"
+                            />
+                            <circle
+                              cx="32"
+                              cy="32"
+                              r={ringRadius}
+                              fill="none"
+                              stroke="currentColor"
+                              strokeWidth="5"
+                              strokeLinecap="round"
+                              strokeDasharray={ringCircumference}
+                              strokeDashoffset={ringOffset}
+                              className="text-amber-500 transition-[stroke-dashoffset] duration-700 ease-linear"
+                            />
+                          </svg>
+                          <Flame className="w-4 h-4 text-amber-500 absolute" />
+                        </div>
+
+                        <div className="min-w-0">
+                          <p className="text-[11px] font-semibold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                            {activeOrder.order_status === 'Cooking'
+                              ? 'Cooking Fresh Now'
+                              : 'Order Confirmed · Prep Active'}
+                          </p>
+                          <p className="font-display text-sm sm:text-base font-bold text-zinc-950 dark:text-white mt-0.5">
+                            {prepCountdown.remainingSec > 0
+                              ? 'Estimated Preparation Time'
+                              : 'Batch Finishing & Packing'}
+                          </p>
+                          <p className="text-[11px] text-zinc-600 dark:text-zinc-300 mt-0.5">
+                            {prepCountdown.remainingSec > 0
+                              ? `Est. ready for rider dispatch around ${prepCountdown.readyAtLabel}`
+                              : 'Kitchen is wrapping up your hot combo for rider hand-off.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <p className="font-mono text-2xl sm:text-3xl font-bold text-zinc-950 dark:text-white tabular-nums tracking-tight">
+                          {prepCountdown.formattedRemaining}
+                        </p>
+                        <p className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                          {prepCountdown.remainingSec > 0 ? 'min : sec' : 'ready soon'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Linear Progress Bar */}
+                    <div className="space-y-1">
+                      <div className="w-full h-2 rounded-full bg-amber-500/20 overflow-hidden">
+                        <div
+                          style={{width: `${prepCountdown.progressPct}%`}}
+                          className="h-full bg-amber-500 transition-all duration-700 ease-linear"
+                        />
+                      </div>
+                      <div className="flex items-center justify-between text-[11px] font-mono text-zinc-600 dark:text-zinc-400 tabular-nums">
+                        <span>{prepCountdown.progressPct}% prepped</span>
+                        <span>{prepMinutes} min target prep</span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {(activeOrder.order_status === 'Out for delivery' ||
+                  activeOrder.order_status === 'Delivered') && (
+                  <div className="p-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-8 h-8 rounded-xl bg-emerald-500 text-zinc-950 flex items-center justify-center shrink-0">
+                        <Check className="w-4 h-4 stroke-[3]" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-zinc-950 dark:text-white">
+                          {activeOrder.order_status === 'Out for delivery'
+                            ? 'Preparation Complete · Out for Delivery'
+                            : 'Prepared & Delivered'}
+                        </p>
+                        <p className="text-[11px] text-zinc-600 dark:text-zinc-300">
+                          {activeOrder.order_status === 'Out for delivery'
+                            ? 'Fresh batch packed hot and heading to your drop-off pin.'
+                            : activeOrder.delivered_at
+                              ? `Completed at ${activeOrder.delivered_at}`
+                              : 'Order completed.'}
+                        </p>
+                      </div>
+                    </div>
+                    <span className="font-mono text-xs font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                      00:00
+                    </span>
+                  </div>
+                )}
 
                 {activeOrder.order_status === 'Cancelled' ? (
                   <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 text-sm text-red-500 font-medium">
@@ -533,6 +556,18 @@ export function OrderTrackerSection({
 
                 <div className="pt-3 border-t border-zinc-900/[0.06] dark:border-white/[0.06] flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex flex-wrap items-center gap-2">
+                    {activeOrder.payment_status !== 'Paid' &&
+                      activeOrder.order_status !== 'Cancelled' &&
+                      onPayOrder && (
+                        <button
+                          type="button"
+                          onClick={() => onPayOrder(activeOrder)}
+                          className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl bg-[#0A2540] dark:bg-[#00C3F7] text-white dark:text-zinc-950 text-xs font-semibold hover:opacity-95 transition-opacity"
+                        >
+                          <CreditCard className="w-3.5 h-3.5" />
+                          <span>Pay {formatNaira(activeOrder.total)} on Paystack</span>
+                        </button>
+                      )}
                     <a
                       href={buildWhatsAppOrderUrl(
                         settings.whatsapp,

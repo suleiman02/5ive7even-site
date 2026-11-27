@@ -54,11 +54,11 @@ export function resolveDeliveryZone(
 }
 
 export const ABUJA_QUICK_AREAS = [
-  {label: 'Sunday Adewusi, Dakwa', lat: 9.1185203, lng: 7.2415601},
-  {label: 'Dakwa Market', lat: 9.1375, lng: 7.2695},
+  {label: 'Dakwa', lat: 9.1185203, lng: 7.2415601},
   {label: 'Dei-Dei', lat: 9.1108, lng: 7.2832},
   {label: 'Zuba', lat: 9.0992, lng: 7.1972},
-  {label: 'Kubwa Central', lat: 9.1536, lng: 7.3269},
+  {label: 'Kubwa', lat: 9.1536, lng: 7.3269},
+  {label: 'Dutse Alhaji', lat: 9.1462, lng: 7.3592},
 ] as const;
 
 export const ABUJA_SEARCH_PLACES = [
@@ -72,15 +72,6 @@ export const ABUJA_SEARCH_PLACES = [
   {label: 'Kubwa · Byazhin / Across', area: 'Kubwa', lat: 9.1705, lng: 7.3348},
   {label: 'Kubwa · Hamza Abdullahi Way (Phase 3)', area: 'Kubwa', lat: 9.1489, lng: 7.3235},
   {label: 'Dutse Alhaji · Sokale / Baupma', area: 'Dutse Alhaji', lat: 9.1462, lng: 7.3592},
-  {label: 'Dawaki · News Engineering / Hillside', area: 'Dawaki', lat: 9.1241, lng: 7.3728},
-  {label: 'Gwarinpa · 1st / 2nd Avenue', area: 'Gwarinpa', lat: 9.1099, lng: 7.4042},
-  {label: 'Gwarinpa · 3rd Avenue / Setraco', area: 'Gwarinpa', lat: 9.1152, lng: 7.3924},
-  {label: 'Gwarinpa · 6th / 7th Avenue', area: 'Gwarinpa', lat: 9.1021, lng: 7.3885},
-  {label: 'Gwarinpa · Citec / Charly Boy', area: 'Gwarinpa', lat: 9.1186, lng: 7.4105},
-  {label: 'Katampe Extension · Diplomatic Drive', area: 'Katampe', lat: 9.1072, lng: 7.4608},
-  {label: 'Life Camp · Berger / Gwarinpa Link', area: 'Life Camp', lat: 9.0858, lng: 7.3955},
-  {label: 'Bwari · Town / Law School Road', area: 'Bwari', lat: 9.2825, lng: 7.3788},
-  {label: 'Wuse II · Aminu Kano Crescent', area: 'Wuse II', lat: 9.0765, lng: 7.4792},
 ] as const;
 
 export function searchAbujaPlaces(query: string) {

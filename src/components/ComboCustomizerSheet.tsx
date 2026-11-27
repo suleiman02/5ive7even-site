@@ -149,8 +149,8 @@ export function ComboCustomizerSheet({
       vibrateWarning();
       setHighlightHealth(true);
       healthCheckRef.current?.scrollIntoView({behavior: 'smooth', block: 'center'});
-      window.setTimeout(() => setHighlightHealth(false), 1600);
-      pushToast('Tap the Health & Allergy check box before adding to bag.', 'error');
+      window.setTimeout(() => setHighlightHealth(false), 3200);
+      pushToast('Please tick the allergy & prep confirmation box before adding to bag.', 'error');
       return;
     }
     vibrateAdd();
@@ -223,9 +223,17 @@ export function ComboCustomizerSheet({
 
             <div className="px-4 sm:px-6 pt-3 pb-3.5 border-b border-zinc-900/[0.08] dark:border-white/[0.08] flex items-start justify-between gap-3">
               <div>
-                <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                  {item.category} · {item.size}
-                </p>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                  <span>
+                    {item.category} · {item.size}
+                  </span>
+                  {item.nutrition && (
+                    <span className="inline-flex items-center gap-1 font-medium text-amber-600 dark:text-amber-400 tabular-nums">
+                      · {item.nutrition.weight_grams} g ·{' '}
+                      {item.nutrition.calories.toLocaleString()} kcal
+                    </span>
+                  )}
+                </div>
                 <h3
                   id="customizer-title"
                   className="font-display text-lg sm:text-xl font-bold text-zinc-950 dark:text-white mt-0.5"
@@ -504,7 +512,7 @@ export function ComboCustomizerSheet({
                     healthConfirmed
                       ? 'bg-emerald-500/10 border-emerald-500/40'
                       : highlightHealth
-                        ? 'bg-amber-500/15 border-amber-500 ring-2 ring-amber-500/50'
+                        ? 'bg-red-500/10 border-red-500 ring-2 ring-red-500/40'
                         : 'bg-zinc-100/70 dark:bg-zinc-900/70 border-zinc-900/10 dark:border-white/10 hover:border-amber-500/40'
                   }`}
                 >
@@ -512,7 +520,9 @@ export function ComboCustomizerSheet({
                     className={`w-5 h-5 mt-0.5 rounded-md flex items-center justify-center shrink-0 border ${
                       healthConfirmed
                         ? 'bg-emerald-500 border-emerald-500 text-zinc-950'
-                        : 'border-zinc-400 dark:border-zinc-600'
+                        : highlightHealth
+                          ? 'border-red-500'
+                          : 'border-zinc-400 dark:border-zinc-600'
                     }`}
                   >
                     {healthConfirmed && <Check className="w-3.5 h-3.5 stroke-[3]" />}
@@ -526,6 +536,11 @@ export function ComboCustomizerSheet({
                       : 'No allergies for this item — proceed with standard fresh prep.'}
                   </span>
                 </button>
+                {highlightHealth && !healthConfirmed && (
+                  <p role="alert" className="text-xs font-medium text-red-500">
+                    Please tick the confirmation box above before adding this item to your bag.
+                  </p>
+                )}
               </div>
             </div>
 

@@ -19,6 +19,11 @@ export type ExpenseCategory =
   | 'Equipment'
   | 'Other';
 
+export interface MenuNutrition {
+  calories: number;
+  weight_grams: number;
+}
+
 export interface MenuItem {
   id: string;
   category: string;
@@ -26,6 +31,7 @@ export interface MenuItem {
   description: string;
   price: number;
   size: string;
+  nutrition?: MenuNutrition;
   options: string[]; // e.g. ['base', 'dip']
   image_url: string;
   recommended: boolean;
@@ -79,10 +85,38 @@ export interface SiteSettings {
   sheet_version: string;
   apps_script_url: string;
   google_maps_api_key?: string;
+  limited_offer_enabled?: boolean;
+  limited_offer_title?: string;
+  limited_offer_subtitle?: string;
+  limited_offer_code?: string;
+}
+
+export type CardBrand = 'Visa' | 'Mastercard' | 'Verve' | 'Amex' | 'Card';
+
+export interface SavedCardRecord {
+  id: string;
+  userId: string;
+  brand: CardBrand;
+  last4: string;
+  expiryMonth: string;
+  expiryYear: string;
+  cardholderName: string;
+  isDefault: boolean;
+}
+
+export interface UserProfileRecord {
+  uid: string;
+  displayName: string;
+  email: string;
+  phone: string;
+  photoURL: string;
+  defaultAddress: string;
 }
 
 export interface OrderRecord {
   order_id: string;
+  userId?: string;
+  userEmail?: string;
   date_time: string;
   customer_name: string;
   phone: string;
@@ -97,6 +131,7 @@ export interface OrderRecord {
   notes: string;
   payment_status: PaymentStatus;
   payment_reference: string;
+  payment_method_label?: string;
   order_status: OrderStatus;
   rider: string;
   delivered_at: string;
@@ -104,6 +139,7 @@ export interface OrderRecord {
   allergy_confirmed?: boolean;
   health_notes?: string;
   loyalty_awarded?: boolean;
+  prep_started_at?: number;
 }
 
 export interface CustomerRecord {

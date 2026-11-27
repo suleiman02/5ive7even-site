@@ -1,4 +1,4 @@
-import {FormEvent, useEffect, useMemo, useState} from 'react';
+import {FormEvent, useEffect, useMemo, useRef, useState} from 'react';
 import {AnimatePresence, motion} from 'motion/react';
 import {
   ArrowLeft,
@@ -18,6 +18,7 @@ import {
   Wand2,
   X,
 } from 'lucide-react';
+import {useAuth} from '../context/AuthContext';
 import {
   LOYALTY_REWARD_POINTS,
   LOYALTY_REWARD_VALUE,
@@ -34,6 +35,7 @@ import {
 } from '../utils/haptics';
 import {getSmartOrderSuggestions, OrderSuggestion} from '../utils/smartSuggestions';
 import {resolveAssetUrl} from '../utils/assets';
+import type {AccountModalTab} from './AccountModal';
 
 interface CartDrawerProps {
   open: boolean;
@@ -41,6 +43,7 @@ interface CartDrawerProps {
   onAddMoreFromMenu?: () => void;
   onOpenZonesMap: () => void;
   onRequestLocationCheck?: () => void;
+  onOpenAccount?: (tab?: AccountModalTab) => void;
   onOrderPlaced: (order: OrderRecord) => void;
 }
 
@@ -50,8 +53,10 @@ export function CartDrawer({
   onAddMoreFromMenu,
   onOpenZonesMap,
   onRequestLocationCheck,
+  onOpenAccount,
   onOrderPlaced,
 }: CartDrawerProps) {
+  const {user, profile, savedCards} = useAuth();
   const {
     cart,
     menu,
@@ -88,18 +93,40 @@ export function CartDrawer({
   const [notes, setNotes] = useState('');
   const [orderHealthNote, setOrderHealthNote] = useState('');
   const [allergyConfirmed, setAllergyConfirmed] = useState(false);
+  const [allergyError, setAllergyError] = useState(false);
+  const allergySectionRef = useRef<HTMLDivElement | null>(null);
+
+  const defaultSavedCard = useMemo(
+    () => savedCards.find((c) => c.isDefault) ?? savedCards[0] ?? null,
+    [savedCards]
+  );
 
   useEffect(() => {
-    if (open && !phone && activeCustomerPhone) {
+    if (!open) return;
+    if (!phone && activeCustomerPhone) {
       setPhone(activeCustomerPhone);
     }
-  }, [open, phone, activeCustomerPhone]);
-
-  useEffect(() => {
-    if (open && step === 'checkout' && cart.some((c) => c.category !== 'Drinks')) {
-      setAllergyConfirmed(true);
+    if (profile) {
+      if (!customerName && profile.displayName) {
+        setCustomerName(profile.displayName);
+      }
+      if (!phone && profile.phone) {
+        setPhone(profile.phone);
+        setActiveCustomerPhone(profile.phone);
+      }
+      if (!address && profile.defaultAddress) {
+        setAddress(profile.defaultAddress);
+      }
     }
-  }, [open, step, cart]);
+  }, [
+    open,
+    phone,
+    customerName,
+    address,
+    activeCustomerPhone,
+    profile,
+    setActiveCustomerPhone,
+  ]);
 
   const effectivePhone = phone.trim() || activeCustomerPhone;
   const loyaltySummary = useMemo(
@@ -257,7 +284,12 @@ export function CartDrawer({
     }
     if (!allergyConfirmed) {
       vibrateWarning();
-      pushToast('Please confirm your health & allergy check before placing your order.', 'error');
+      setStep('bag');
+      setAllergyError(true);
+      window.setTimeout(() => {
+        allergySectionRef.current?.scrollIntoView({behavior: 'smooth', block: 'center'});
+      }, 120);
+      pushToast('Please tick the allergy confirmation checkbox in Food & Drinks to continue.', 'error');
       return;
     }
     if (settings.delivery_on && (!locationConfirmed || !deliveryPin.withinRadius)) {
@@ -286,10 +318,14 @@ export function CartDrawer({
       allergy_confirmed: allergyConfirmed,
       payment_reference: '',
       payment_status: 'Pending',
+      payment_method_label: defaultSavedCard
+        ? `${defaultSavedCard.brand} •••• ${defaultSavedCard.last4}`
+        : undefined,
     });
 
     setStep('bag');
     setAllergyConfirmed(false);
+    setAllergyError(false);
     setOrderHealthNote('');
     onClose();
     onOrderPlaced(order);
@@ -359,14 +395,14 @@ export function CartDrawer({
             {cart.length > 0 && (
               <div className="px-4 sm:px-5 py-2 border-b border-zinc-900/[0.06] dark:border-white/[0.06] bg-zinc-100/70 dark:bg-zinc-900/60 flex items-center justify-between gap-2 text-[11px] font-semibold">
                 <span className={step === 'bag' ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-500'}>
-                  1. Bag &amp; Drinks
+                  1. Food &amp; Drinks
                 </span>
                 <span className="text-zinc-400">→</span>
                 <span className={step === 'checkout' ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-500 dark:text-zinc-400'}>
                   2. Details
                 </span>
                 <span className="text-zinc-400">→</span>
-                <span className="text-zinc-500 dark:text-zinc-400">3. Pay on Site</span>
+                <span className="text-zinc-500 dark:text-zinc-400">3. Paystack</span>
               </div>
             )}
 
@@ -714,9 +750,23 @@ export function CartDrawer({
                           <Award className="w-3.5 h-3.5 text-amber-500" />
                           7-Order Loyalty
                         </span>
-                        <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
-                          {loyaltySummary.stamps % LOYALTY_STAMP_GOAL || (loyaltySummary.stamps >= LOYALTY_STAMP_GOAL ? LOYALTY_STAMP_GOAL : 0)}/{LOYALTY_STAMP_GOAL} stamps
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
+                            {loyaltySummary.stamps % LOYALTY_STAMP_GOAL || (loyaltySummary.stamps >= LOYALTY_STAMP_GOAL ? LOYALTY_STAMP_GOAL : 0)}/{LOYALTY_STAMP_GOAL} stamps
+                          </span>
+                          {onOpenAccount && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onOpenAccount('loyalty');
+                              }}
+                              className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:underline"
+                            >
+                              Card
+                            </button>
+                          )}
+                        </div>
                       </div>
 
                       {loyaltySummary.rewardAvailable ? (
@@ -745,6 +795,85 @@ export function CartDrawer({
                       )}
                     </div>
                   )}
+
+                  {/* Health & Allergy Order Confirmation on Step 1 (Food & Drinks) */}
+                  <div
+                    ref={allergySectionRef}
+                    className={`p-3.5 rounded-2xl bg-white dark:bg-[#17171B] border space-y-2.5 transition-all ${
+                      allergyError && !allergyConfirmed
+                        ? 'border-red-500 ring-2 ring-red-500/35'
+                        : 'border-zinc-900/[0.08] dark:border-white/[0.08]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-950 dark:text-white">
+                        <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                        <span>Allergy &amp; Prep Confirmation</span>
+                      </div>
+                      <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        Required
+                      </span>
+                    </div>
+
+                    {itemHealthSummary.length > 0 && (
+                      <div className="text-[11px] text-amber-600 dark:text-amber-400 space-y-0.5 bg-amber-500/10 p-2 rounded-lg">
+                        {itemHealthSummary.map((line, i) => (
+                          <p key={i}>{line}</p>
+                        ))}
+                      </div>
+                    )}
+
+                    <input
+                      type="text"
+                      value={orderHealthNote}
+                      onChange={(e) => setOrderHealthNote(e.target.value)}
+                      placeholder="Extra allergy or prep note (e.g. keep dip separate, mild pepper)"
+                      aria-label="Order-wide health or allergy instruction"
+                      className="w-full min-h-[38px] px-3 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white focus:border-amber-500 focus:outline-none"
+                    />
+
+                    <button
+                      type="button"
+                      role="checkbox"
+                      aria-checked={allergyConfirmed}
+                      onClick={() => {
+                        vibrateTap();
+                        setAllergyConfirmed((v) => !v);
+                        setAllergyError(false);
+                      }}
+                      className={`w-full p-2.5 rounded-xl border text-left flex items-start gap-2.5 transition-colors ${
+                        allergyConfirmed
+                          ? 'bg-emerald-500/10 border-emerald-500/40'
+                          : allergyError
+                            ? 'bg-red-500/10 border-red-500/60'
+                            : 'bg-zinc-50 dark:bg-zinc-900 border-zinc-900/10 dark:border-white/10 hover:border-amber-500/40'
+                      }`}
+                    >
+                      <span
+                        className={`w-4 h-4 mt-0.5 rounded flex items-center justify-center shrink-0 border ${
+                          allergyConfirmed
+                            ? 'bg-emerald-500 border-emerald-500 text-zinc-950'
+                            : allergyError
+                              ? 'border-red-500'
+                              : 'border-zinc-400 dark:border-zinc-600'
+                        }`}
+                      >
+                        {allergyConfirmed && <Check className="w-3 h-3 stroke-[3]" />}
+                      </span>
+                      <span className="text-[11px] leading-snug text-zinc-600 dark:text-zinc-300">
+                        <strong className="text-zinc-950 dark:text-white">
+                          Required:
+                        </strong>{' '}
+                        I confirm my allergy &amp; spice choices above (fries &amp; yam share frying oil).
+                      </span>
+                    </button>
+
+                    {allergyError && !allergyConfirmed && (
+                      <p role="alert" className="text-[11px] font-medium text-red-500">
+                        Please tick the confirmation box above before continuing to checkout.
+                      </p>
+                    )}
+                  </div>
 
                   {/* Delivery Pin Preview */}
                   <div className="p-3.5 rounded-2xl bg-white dark:bg-[#17171B] border border-zinc-900/[0.08] dark:border-white/[0.08] flex items-center justify-between gap-3">
@@ -829,13 +958,14 @@ export function CartDrawer({
                         Pin on Map ({deliveryPin.distanceKm} km)
                       </button>
                     </div>
-                    <div className="flex items-center gap-1.5">
+                    <div className="grid grid-cols-4 gap-1.5">
                       {[
                         {label: 'Dakwa', addr: 'Sunday Adewusi Estate, Dakwa', lat: 9.1185203, lng: 7.2415601},
                         {label: 'Dei-Dei', addr: 'Dei-Dei, Abuja', lat: 9.1108, lng: 7.2832},
                         {label: 'Kubwa', addr: 'Kubwa Central, Abuja', lat: 9.1536, lng: 7.3269},
+                        {label: 'Dutse Alh.', addr: 'Dutse Alhaji, Abuja', lat: 9.1462, lng: 7.3591},
                       ].map((area) => {
-                        const active = deliveryPin.address.toLowerCase().includes(area.label.toLowerCase());
+                        const active = deliveryPin.address.toLowerCase().includes(area.label.replace('.', '').toLowerCase());
                         return (
                           <button
                             key={area.label}
@@ -848,12 +978,13 @@ export function CartDrawer({
                                 address === 'Sunday Adewusi Estate, Dakwa' ||
                                 address === 'Sunday Adewusi Housing Estate, Dakwa' ||
                                 address === 'Dei-Dei, Abuja' ||
-                                address === 'Kubwa Central, Abuja'
+                                address === 'Kubwa Central, Abuja' ||
+                                address === 'Dutse Alhaji, Abuja'
                               ) {
                                 setAddress(area.addr);
                               }
                             }}
-                            className={`flex-1 min-h-[34px] px-2 rounded-lg text-[11px] font-semibold border transition-colors ${
+                            className={`min-h-[34px] px-1.5 rounded-lg text-[11px] font-semibold border transition-colors truncate ${
                               active
                                 ? 'bg-amber-500/15 border-amber-500 text-amber-700 dark:text-amber-300'
                                 : 'bg-white dark:bg-[#17171B] border-zinc-900/10 dark:border-white/10 text-zinc-600 dark:text-zinc-300 hover:border-amber-500/40'
@@ -870,7 +1001,7 @@ export function CartDrawer({
                       required
                       value={address || deliveryPin.address}
                       onChange={(e) => setAddress(e.target.value)}
-                      placeholder="House no, Street, Dakwa / Dei-Dei / Kubwa"
+                      placeholder="House no, Street, Dakwa / Dei-Dei / Kubwa / Dutse Alhaji"
                       className="w-full min-h-[42px] px-3.5 rounded-xl text-sm bg-white dark:bg-[#17171B] border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white focus:border-amber-500 focus:outline-none"
                     />
                   </div>
@@ -892,69 +1023,16 @@ export function CartDrawer({
                     />
                   </div>
 
-                  {/* Health & Allergy Order Confirmation */}
-                  <div className="p-3.5 rounded-2xl bg-white dark:bg-[#17171B] border border-zinc-900/[0.08] dark:border-white/[0.08] space-y-2.5">
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-950 dark:text-white">
-                      <ShieldCheck className="w-4 h-4 text-emerald-500" />
-                      <span>Allergy &amp; Prep Confirmation</span>
-                    </div>
-
-                    {itemHealthSummary.length > 0 && (
-                      <div className="text-[11px] text-amber-600 dark:text-amber-400 space-y-0.5 bg-amber-500/10 p-2 rounded-lg">
-                        {itemHealthSummary.map((line, i) => (
-                          <p key={i}>{line}</p>
-                        ))}
-                      </div>
-                    )}
-
-                    <input
-                      type="text"
-                      value={orderHealthNote}
-                      onChange={(e) => setOrderHealthNote(e.target.value)}
-                      placeholder="Extra allergy or prep note (e.g. keep dip separate, mild pepper)"
-                      aria-label="Order-wide health or allergy instruction"
-                      className="w-full min-h-[38px] px-3 rounded-lg text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white focus:border-amber-500 focus:outline-none"
-                    />
-
-                    <button
-                      type="button"
-                      role="checkbox"
-                      aria-checked={allergyConfirmed}
-                      onClick={() => setAllergyConfirmed((v) => !v)}
-                      className={`w-full p-2.5 rounded-xl border text-left flex items-start gap-2.5 transition-colors ${
-                        allergyConfirmed
-                          ? 'bg-emerald-500/10 border-emerald-500/40'
-                          : 'bg-zinc-50 dark:bg-zinc-900 border-zinc-900/10 dark:border-white/10 hover:border-amber-500/40'
-                      }`}
-                    >
-                      <span
-                        className={`w-4 h-4 mt-0.5 rounded flex items-center justify-center shrink-0 border ${
-                          allergyConfirmed
-                            ? 'bg-emerald-500 border-emerald-500 text-zinc-950'
-                            : 'border-zinc-400 dark:border-zinc-600'
-                        }`}
-                      >
-                        {allergyConfirmed && <Check className="w-3 h-3 stroke-[3]" />}
-                      </span>
-                      <span className="text-[11px] leading-snug text-zinc-600 dark:text-zinc-300">
-                        <strong className="text-zinc-950 dark:text-white">
-                          Required:
-                        </strong>{' '}
-                        I confirm my allergy &amp; spice choices above (fries &amp; yam share frying oil).
-                      </span>
-                    </button>
-                  </div>
-
-                  {/* Clean On-Site Payment Preview */}
+                  {/* Direct Paystack Payment Preview */}
                   <div className="p-3.5 rounded-2xl bg-white dark:bg-[#17171B] border border-zinc-900/[0.08] dark:border-white/[0.08] flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       <CreditCard className="w-4 h-4 text-amber-500 shrink-0" />
-                      <div>
-                        <p className="text-xs font-semibold text-zinc-950 dark:text-white">
-                          Pay Next Step on Site
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-zinc-950 dark:text-white truncate">
+                          Pay via Paystack Next Step
                         </p>
                         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                          Instant card/transfer confirmation · ~{settings.target_delivery_minutes}m delivery
+                          Choose Card, Bank Transfer, or USSD directly on Paystack · ~{settings.target_delivery_minutes}m delivery
                         </p>
                       </div>
                     </div>
@@ -1009,18 +1087,34 @@ export function CartDrawer({
                         );
                         return;
                       }
+                      if (!allergyConfirmed) {
+                        vibrateWarning();
+                        setAllergyError(true);
+                        allergySectionRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'center',
+                        });
+                        pushToast(
+                          'Please tick the allergy confirmation checkbox above to continue.',
+                          'error'
+                        );
+                        return;
+                      }
                       vibrateTap();
+                      setAllergyError(false);
                       setStep('checkout');
                     }}
                     className={`w-full min-h-[46px] rounded-xl font-semibold text-sm active:scale-[0.98] transition-all ${
-                      hasDrinkInBag
+                      hasDrinkInBag && allergyConfirmed
                         ? 'bg-amber-500 text-zinc-950 hover:bg-amber-400'
                         : 'bg-zinc-900 text-zinc-200 dark:bg-zinc-800 dark:text-zinc-300'
                     }`}
                   >
-                    {hasDrinkInBag
-                      ? `Continue to Checkout · ${formatNaira(total)}`
-                      : 'Add a Required Drink Above to Continue'}
+                    {!hasDrinkInBag
+                      ? 'Add a Required Drink Above to Continue'
+                      : !allergyConfirmed
+                        ? 'Confirm Allergy Check Above to Continue'
+                        : `Continue to Checkout · ${formatNaira(total)}`}
                   </button>
                 ) : (
                   <button
@@ -1030,7 +1124,7 @@ export function CartDrawer({
                     className="w-full min-h-[46px] rounded-xl bg-amber-500 text-zinc-950 font-semibold text-sm hover:bg-amber-400 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Place Order &amp; Pay · {formatNaira(total)}</span>
+                    <span>Confirm Order &amp; Pay · {formatNaira(total)}</span>
                   </button>
                 )}
               </div>

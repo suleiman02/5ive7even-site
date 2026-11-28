@@ -185,6 +185,8 @@ export function LoginLandingPage({onContinueAsGuest}: LoginLandingPageProps) {
               <img
                 src={resolveAssetUrl('/assets/images/platter_combo.jpg')}
                 alt="5ive7even Large Combo Platter with Fries, Sweet Yam and Signature Dips"
+                fetchPriority="high"
+                decoding="async"
                 className="w-full h-full object-cover"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/25 to-transparent" />

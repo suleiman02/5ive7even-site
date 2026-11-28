@@ -1,6 +1,5 @@
 import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
 import {
-  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
@@ -130,17 +129,8 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
       user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()
   );
 
-  // Watch auth state & settle any pending redirect result
+  // Watch auth state
   useEffect(() => {
-    void getRedirectResult(auth).catch((err) => {
-      const code =
-        err && typeof err === 'object' && 'code' in err
-          ? String((err as {code?: unknown}).code || '')
-          : '';
-      if (code && code !== 'auth/no-auth-event') {
-        console.warn('Auth redirect check:', code);
-      }
-    });
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);

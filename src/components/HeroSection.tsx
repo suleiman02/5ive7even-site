@@ -190,6 +190,8 @@ export function HeroSection({
                     <img
                       src={resolveAssetUrl(activeSlide.src)}
                       alt={activeSlide.title}
+                      fetchPriority={slideIdx === 0 ? 'high' : 'auto'}
+                      decoding="async"
                       className="w-full h-full object-cover"
                       referrerPolicy="no-referrer"
                       onError={() =>

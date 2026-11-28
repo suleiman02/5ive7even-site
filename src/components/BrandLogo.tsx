@@ -16,6 +16,7 @@ export function BrandLogo({
       <img
         src={resolveAssetUrl('/assets/5ive7even-logo.png')}
         alt={alt}
+        decoding="async"
         className="w-full h-full object-contain dark:invert dark:hue-rotate-180 dark:contrast-125 transition-all duration-200"
         referrerPolicy="no-referrer"
       />

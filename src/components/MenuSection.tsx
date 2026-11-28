@@ -148,13 +148,11 @@ export function MenuSection({
   const [activeCategory, setActiveCategory] = useState<string>('All');
   const [loadedImages, setLoadedImages] = useState<Record<string, boolean>>({});
   const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
-  const [isMenuUpdating, setIsMenuUpdating] = useState(true);
+  const [isMenuUpdating, setIsMenuUpdating] = useState(false);
   const categoryTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => setIsMenuUpdating(false), 300);
     return () => {
-      window.clearTimeout(timer);
       if (categoryTimerRef.current !== null) {
         window.clearTimeout(categoryTimerRef.current);
       }
@@ -164,14 +162,7 @@ export function MenuSection({
   const handleCategoryChange = (cat: string) => {
     if (cat === activeCategory) return;
     setActiveCategory(cat);
-    setIsMenuUpdating(true);
-    if (categoryTimerRef.current !== null) {
-      window.clearTimeout(categoryTimerRef.current);
-    }
-    categoryTimerRef.current = window.setTimeout(() => {
-      setIsMenuUpdating(false);
-      categoryTimerRef.current = null;
-    }, 180);
+    setIsMenuUpdating(false);
   };
 
   const runWithLocationCheck = (action: () => void) => {
@@ -425,7 +416,7 @@ export function MenuSection({
               </button>
             </div>
           ) : (
-            filteredItems.map((item) => {
+            filteredItems.map((item, idx) => {
               const imgKey = `${item.id}:${item.image_url}`;
               const hasImage = Boolean(item.image_url) && !failedImages[imgKey];
               const isImageLoaded = Boolean(loadedImages[imgKey]);
@@ -456,6 +447,8 @@ export function MenuSection({
                           <img
                             src={resolveAssetUrl(item.image_url)}
                             alt={item.name}
+                            loading={idx < 4 ? 'eager' : 'lazy'}
+                            decoding="async"
                             className={`w-full h-full object-cover transition-all duration-300 group-hover:scale-[1.03] ${
                               isImageLoaded ? 'opacity-100' : 'opacity-0'
                             }`}

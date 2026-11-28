@@ -1,4 +1,13 @@
-import {Component, ReactNode, useCallback, useEffect, useRef, useState} from 'react';
+import {
+  Component,
+  ReactNode,
+  Suspense,
+  lazy,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {AnimatePresence, motion, MotionConfig} from 'motion/react';
 import {AlertCircle, CheckCircle2, Info, MessageCircle, X} from 'lucide-react';
 import {AuthProvider, useAuth} from './context/AuthContext';
@@ -9,20 +18,74 @@ import {LoginLandingPage} from './components/LoginLandingPage';
 import {Header} from './components/Header';
 import {HeroSection} from './components/HeroSection';
 import {MenuSection} from './components/MenuSection';
-import {ComboCustomizerSheet} from './components/ComboCustomizerSheet';
-import {DeliveryMapExplorer} from './components/DeliveryMapExplorer';
-import {OrderTrackerSection} from './components/OrderTrackerSection';
-import {ReviewsSection} from './components/ReviewsSection';
-import {CartDrawer} from './components/CartDrawer';
-import {LocationCheckModal} from './components/LocationCheckModal';
-import {ControlHubModal} from './components/ControlHubModal';
-import {AdminAuthModal} from './components/AdminAuthModal';
-import {WhatsAppOrderModal} from './components/WhatsAppOrderModal';
-import {AccountModal, AccountModalTab} from './components/AccountModal';
-import {SiteAssistantWidget} from './components/SiteAssistantWidget';
-import {SiteTutorialModal} from './components/SiteTutorialModal';
-import {Footer} from './components/Footer';
+import type {AccountModalTab} from './components/AccountModal';
 import {MenuItem, OrderRecord} from './types/controlSheet';
+
+const ComboCustomizerSheet = lazy(() =>
+  import('./components/ComboCustomizerSheet').then((m) => ({
+    default: m.ComboCustomizerSheet,
+  }))
+);
+const DeliveryMapExplorer = lazy(() =>
+  import('./components/DeliveryMapExplorer').then((m) => ({
+    default: m.DeliveryMapExplorer,
+  }))
+);
+const OrderTrackerSection = lazy(() =>
+  import('./components/OrderTrackerSection').then((m) => ({
+    default: m.OrderTrackerSection,
+  }))
+);
+const ReviewsSection = lazy(() =>
+  import('./components/ReviewsSection').then((m) => ({
+    default: m.ReviewsSection,
+  }))
+);
+const CartDrawer = lazy(() =>
+  import('./components/CartDrawer').then((m) => ({
+    default: m.CartDrawer,
+  }))
+);
+const LocationCheckModal = lazy(() =>
+  import('./components/LocationCheckModal').then((m) => ({
+    default: m.LocationCheckModal,
+  }))
+);
+const ControlHubModal = lazy(() =>
+  import('./components/ControlHubModal').then((m) => ({
+    default: m.ControlHubModal,
+  }))
+);
+const AdminAuthModal = lazy(() =>
+  import('./components/AdminAuthModal').then((m) => ({
+    default: m.AdminAuthModal,
+  }))
+);
+const WhatsAppOrderModal = lazy(() =>
+  import('./components/WhatsAppOrderModal').then((m) => ({
+    default: m.WhatsAppOrderModal,
+  }))
+);
+const AccountModal = lazy(() =>
+  import('./components/AccountModal').then((m) => ({
+    default: m.AccountModal,
+  }))
+);
+const SiteAssistantWidget = lazy(() =>
+  import('./components/SiteAssistantWidget').then((m) => ({
+    default: m.SiteAssistantWidget,
+  }))
+);
+const SiteTutorialModal = lazy(() =>
+  import('./components/SiteTutorialModal').then((m) => ({
+    default: m.SiteTutorialModal,
+  }))
+);
+const Footer = lazy(() =>
+  import('./components/Footer').then((m) => ({
+    default: m.Footer,
+  }))
+);
 import {buildWhatsAppQuickOrderUrl} from './utils/whatsapp';
 import {vibrateTap} from './utils/haptics';
 import {
@@ -82,7 +145,6 @@ function AppShell() {
     updateOrderPayment,
     pushToast,
   } = useStore();
-  const [booting, setBooting] = useState(true);
   const [guestAccess, setGuestAccess] = useState(false);
   const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const [paystackApiConfigured, setPaystackApiConfigured] = useState(false);
@@ -103,6 +165,17 @@ function AppShell() {
   const [adminAuthOpen, setAdminAuthOpen] = useState(false);
   const [controlHubOpen, setControlHubOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  const [mountedChunks, setMountedChunks] = useState({
+    customizer: false,
+    cart: false,
+    account: false,
+    locationGate: false,
+    orderModal: false,
+    adminAuth: false,
+    controlHub: false,
+    tutorial: false,
+    assistant: false,
+  });
   const paystackCallbackHandledRef = useRef(false);
   const queuedPaystackCbRef = useRef<ReturnType<typeof parsePaystackCallbackFromLocation> | null>(
     null
@@ -173,11 +246,52 @@ function AppShell() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Logo icon loading screen on initial boot
+  // Mount heavy lazy modal/widget chunks only once needed or after initial paint
   useEffect(() => {
-    const timer = window.setTimeout(() => setBooting(false), 620);
+    setMountedChunks((prev) => {
+      const next = {
+        ...prev,
+        customizer: prev.customizer || Boolean(selectedItem),
+        cart: prev.cart || cartOpen,
+        account: prev.account || accountOpen,
+        locationGate: prev.locationGate || locationGateOpen,
+        orderModal: prev.orderModal || Boolean(confirmedOrder),
+        adminAuth: prev.adminAuth || adminAuthOpen,
+        controlHub: prev.controlHub || controlHubOpen,
+        tutorial: prev.tutorial || tutorialOpen,
+      };
+      if (
+        next.customizer === prev.customizer &&
+        next.cart === prev.cart &&
+        next.account === prev.account &&
+        next.locationGate === prev.locationGate &&
+        next.orderModal === prev.orderModal &&
+        next.adminAuth === prev.adminAuth &&
+        next.controlHub === prev.controlHub &&
+        next.tutorial === prev.tutorial
+      ) {
+        return prev;
+      }
+      return next;
+    });
+  }, [
+    selectedItem,
+    cartOpen,
+    accountOpen,
+    locationGateOpen,
+    confirmedOrder,
+    adminAuthOpen,
+    controlHubOpen,
+    tutorialOpen,
+  ]);
+
+  useEffect(() => {
+    if (!authReady || (!user && !guestAccess) || mountedChunks.assistant) return;
+    const timer = window.setTimeout(() => {
+      setMountedChunks((prev) => (prev.assistant ? prev : {...prev, assistant: true}));
+    }, 500);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [authReady, user, guestAccess, mountedChunks.assistant]);
 
   // Google Maps Demo Key Quota Banner listener
   useEffect(() => {
@@ -436,7 +550,7 @@ function AppShell() {
 
   // Offer quick spotlight tutorial once on first storefront visit (never interrupt payment callbacks)
   useEffect(() => {
-    if (booting || !authReady) return;
+    if (!authReady) return;
     if (!user && !guestAccess) return;
     if (confirmedOrder || queuedPaystackCbRef.current) return;
     try {
@@ -448,7 +562,7 @@ function AppShell() {
     } catch {
       // ignore storage errors
     }
-  }, [booting, authReady, user, guestAccess, confirmedOrder, openTutorial]);
+  }, [authReady, user, guestAccess, confirmedOrder, openTutorial]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -614,7 +728,7 @@ function AppShell() {
     [settings.delivery_on, locationConfirmed, deliveryPin.withinRadius]
   );
 
-  if (booting || !authReady) {
+  if (!authReady) {
     return (
       <div className="min-h-screen bg-[#FAF9F7] dark:bg-[#0A0A0B]">
         <BrandLoader fullscreen label="5ive7even · Crunch loud. Dip bold. Repeat." />
@@ -626,23 +740,29 @@ function AppShell() {
     return (
       <>
         <LoginLandingPage onContinueAsGuest={() => setGuestAccess(true)} />
-        <AdminAuthModal
-          open={adminAuthOpen}
-          onClose={closeAdminViews}
-          onAuthenticated={(token, username) => {
-            saveAdminSession(token, username);
-            setAdminAuthOpen(false);
-            setControlHubOpen(true);
-          }}
-        />
-        <ControlHubModal
-          open={controlHubOpen && Boolean(adminToken)}
-          onClose={closeAdminViews}
-          adminUsername={adminUsername}
-          onSignOut={() => {
-            void handleAdminSignOut();
-          }}
-        />
+        <Suspense fallback={null}>
+          {mountedChunks.adminAuth && (
+            <AdminAuthModal
+              open={adminAuthOpen}
+              onClose={closeAdminViews}
+              onAuthenticated={(token, username) => {
+                saveAdminSession(token, username);
+                setAdminAuthOpen(false);
+                setControlHubOpen(true);
+              }}
+            />
+          )}
+          {mountedChunks.controlHub && (
+            <ControlHubModal
+              open={controlHubOpen && Boolean(adminToken)}
+              onClose={closeAdminViews}
+              adminUsername={adminUsername}
+              onSignOut={() => {
+                void handleAdminSignOut();
+              }}
+            />
+          )}
+        </Suspense>
       </>
     );
   }
@@ -691,119 +811,145 @@ function AppShell() {
           onOpenLocationGate={() => setLocationGateOpen(true)}
           onRequireLocation={requireConfirmedLocation}
         />
-        <DeliveryMapExplorer
-          onStartOrder={() => {
-            if (cart.length > 0) {
-              setCartOpen(true);
-            } else {
-              navigateToSection('menu');
-            }
-          }}
-        />
-        <OrderTrackerSection
-          onOpenCart={() => setCartOpen(true)}
-          onBrowseMenu={() => navigateToSection('menu')}
-          onOpenAccount={() => openAccountModal('orders')}
-          onPayOrder={(order) => {
-            setPaymentModalView('payment');
-            setPaymentModalOutcome(undefined);
-            setPaymentFeedbackMsg('');
-            setConfirmedOrder(order);
-          }}
-          onSecretAdminTrigger={() => {
-            void openAdminPortal();
-          }}
-        />
-        <ReviewsSection />
+        <Suspense
+          fallback={
+            <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10">
+              <div className="h-44 rounded-2xl skeleton-shimmer" />
+            </div>
+          }
+        >
+          <DeliveryMapExplorer
+            onStartOrder={() => {
+              if (cart.length > 0) {
+                setCartOpen(true);
+              } else {
+                navigateToSection('menu');
+              }
+            }}
+          />
+          <OrderTrackerSection
+            onOpenCart={() => setCartOpen(true)}
+            onBrowseMenu={() => navigateToSection('menu')}
+            onOpenAccount={() => openAccountModal('orders')}
+            onPayOrder={(order) => {
+              setPaymentModalView('payment');
+              setPaymentModalOutcome(undefined);
+              setPaymentFeedbackMsg('');
+              setConfirmedOrder(order);
+            }}
+            onSecretAdminTrigger={() => {
+              void openAdminPortal();
+            }}
+          />
+          <ReviewsSection />
+        </Suspense>
       </main>
 
-      <Footer />
+      <Suspense fallback={null}>
+        <Footer />
+      </Suspense>
 
-      <ComboCustomizerSheet
-        item={selectedItem}
-        onClose={() => setSelectedItem(null)}
-        onAddedToBag={() => setCartOpen(true)}
-      />
+      <Suspense fallback={null}>
+        {mountedChunks.customizer && (
+          <ComboCustomizerSheet
+            item={selectedItem}
+            onClose={() => setSelectedItem(null)}
+            onAddedToBag={() => setCartOpen(true)}
+          />
+        )}
 
-      <CartDrawer
-        open={cartOpen}
-        onClose={() => setCartOpen(false)}
-        onAddMoreFromMenu={() => navigateToSection('menu')}
-        onOpenZonesMap={() => navigateToSection('zones')}
-        onRequestLocationCheck={() => setLocationGateOpen(true)}
-        onOpenAccount={(tab) => openAccountModal(tab ?? 'orders')}
-        onOrderPlaced={(order) => {
-          setPaymentModalView(undefined);
-          setPaymentModalOutcome(undefined);
-          setPaymentFeedbackMsg('');
-          setConfirmedOrder(order);
-        }}
-      />
+        {mountedChunks.cart && (
+          <CartDrawer
+            open={cartOpen}
+            onClose={() => setCartOpen(false)}
+            onAddMoreFromMenu={() => navigateToSection('menu')}
+            onOpenZonesMap={() => navigateToSection('zones')}
+            onRequestLocationCheck={() => setLocationGateOpen(true)}
+            onOpenAccount={(tab) => openAccountModal(tab ?? 'orders')}
+            onOrderPlaced={(order) => {
+              setPaymentModalView(undefined);
+              setPaymentModalOutcome(undefined);
+              setPaymentFeedbackMsg('');
+              setConfirmedOrder(order);
+            }}
+          />
+        )}
 
-      <AccountModal
-        open={accountOpen}
-        initialTab={accountTab}
-        onClose={() => setAccountOpen(false)}
-        onReorderAndOpenBag={() => setCartOpen(true)}
-        onSignedOut={() => setGuestAccess(false)}
-      />
+        {mountedChunks.account && (
+          <AccountModal
+            open={accountOpen}
+            initialTab={accountTab}
+            onClose={() => setAccountOpen(false)}
+            onReorderAndOpenBag={() => setCartOpen(true)}
+            onSignedOut={() => setGuestAccess(false)}
+          />
+        )}
 
-      <LocationCheckModal
-        open={locationGateOpen}
-        onClose={() => {
-          pendingPostLocationActionRef.current = null;
-          setLocationGateOpen(false);
-        }}
-        onOpenFullMap={() => navigateToSection('zones')}
-        onConfirmed={() => {
-          setLocationGateOpen(false);
-          const pending = pendingPostLocationActionRef.current;
-          pendingPostLocationActionRef.current = null;
-          if (pending) {
-            pending();
-          } else {
-            navigateToSection('menu');
-          }
-        }}
-      />
+        {mountedChunks.locationGate && (
+          <LocationCheckModal
+            open={locationGateOpen}
+            onClose={() => {
+              pendingPostLocationActionRef.current = null;
+              setLocationGateOpen(false);
+            }}
+            onOpenFullMap={() => navigateToSection('zones')}
+            onConfirmed={() => {
+              setLocationGateOpen(false);
+              const pending = pendingPostLocationActionRef.current;
+              pendingPostLocationActionRef.current = null;
+              if (pending) {
+                pending();
+              } else {
+                navigateToSection('menu');
+              }
+            }}
+          />
+        )}
 
-      <WhatsAppOrderModal
-        order={
-          confirmedOrder
-            ? orders.find((o) => o.order_id === confirmedOrder.order_id) ?? confirmedOrder
-            : null
-        }
-        initialView={paymentModalView}
-        initialOutcome={paymentModalOutcome}
-        feedbackMessage={paymentFeedbackMsg}
-        paystackApiConfigured={paystackApiConfigured}
-        onClose={() => {
-          setConfirmedOrder(null);
-          setPaymentModalView(undefined);
-          setPaymentModalOutcome(undefined);
-          setPaymentFeedbackMsg('');
-        }}
-        onTrackOrder={() => navigateToSection('track')}
-      />
+        {mountedChunks.orderModal && (
+          <WhatsAppOrderModal
+            order={
+              confirmedOrder
+                ? orders.find((o) => o.order_id === confirmedOrder.order_id) ?? confirmedOrder
+                : null
+            }
+            initialView={paymentModalView}
+            initialOutcome={paymentModalOutcome}
+            feedbackMessage={paymentFeedbackMsg}
+            paystackApiConfigured={paystackApiConfigured}
+            onClose={() => {
+              setConfirmedOrder(null);
+              setPaymentModalView(undefined);
+              setPaymentModalOutcome(undefined);
+              setPaymentFeedbackMsg('');
+            }}
+            onTrackOrder={() => navigateToSection('track')}
+          />
+        )}
 
-      <AdminAuthModal
-        open={adminAuthOpen}
-        onClose={closeAdminViews}
-        onAuthenticated={(token, username) => {
-          saveAdminSession(token, username);
-          setAdminAuthOpen(false);
-          setControlHubOpen(true);
-        }}
-      />
+        {mountedChunks.adminAuth && (
+          <AdminAuthModal
+            open={adminAuthOpen}
+            onClose={closeAdminViews}
+            onAuthenticated={(token, username) => {
+              saveAdminSession(token, username);
+              setAdminAuthOpen(false);
+              setControlHubOpen(true);
+            }}
+          />
+        )}
 
-      <ControlHubModal
-        open={controlHubOpen && Boolean(adminToken)}
-        onClose={closeAdminViews}
-        adminUsername={adminUsername}
-        onSignOut={() => {
-          void handleAdminSignOut();
-        }}
-      />
+        {mountedChunks.controlHub && (
+          <ControlHubModal
+            open={controlHubOpen && Boolean(adminToken)}
+            onClose={closeAdminViews}
+            adminUsername={adminUsername}
+            onSignOut={() => {
+              void handleAdminSignOut();
+            }}
+          />
+        )}
+      </Suspense>
 
       {/* Single Scroll-Triggered WhatsApp Bubble: compact icon by default, says Order on WhatsApp when clicked, closes when scrolling */}
       <AnimatePresence>
@@ -851,19 +997,25 @@ function AppShell() {
           ))}
       </AnimatePresence>
 
-      <SiteAssistantWidget
-        collapsed={isScrolled}
-        onNavigate={navigateToSection}
-        onOpenCart={() => setCartOpen(true)}
-        onOpenTutorial={openTutorial}
-      />
+      <Suspense fallback={null}>
+        {mountedChunks.assistant && (
+          <SiteAssistantWidget
+            collapsed={isScrolled}
+            onNavigate={navigateToSection}
+            onOpenCart={() => setCartOpen(true)}
+            onOpenTutorial={openTutorial}
+          />
+        )}
 
-      <SiteTutorialModal
-        open={tutorialOpen}
-        onClose={closeTutorial}
-        onNavigate={navigateToSection}
-        onOpenCart={() => setCartOpen(true)}
-      />
+        {mountedChunks.tutorial && (
+          <SiteTutorialModal
+            open={tutorialOpen}
+            onClose={closeTutorial}
+            onNavigate={navigateToSection}
+            onOpenCart={() => setCartOpen(true)}
+          />
+        )}
+      </Suspense>
 
       {/* Toast Stack */}
       <div

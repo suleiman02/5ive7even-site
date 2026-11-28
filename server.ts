@@ -960,11 +960,20 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use('/5ive7even-Site', express.static(distDir));
-    app.use(express.static(distDir));
+    const staticOpts = {
+      maxAge: '7d',
+      setHeaders: (res: Response, filePath: string) => {
+        if (filePath.endsWith('index.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        }
+      },
+    };
+    app.use('/5ive7even-Site', express.static(distDir, staticOpts));
+    app.use(express.static(distDir, staticOpts));
     app.get('*', (_req: Request, res: Response) => {
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
+        res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(indexFile);
       } else {
         res.status(404).send('Build output not found.');
@@ -974,6 +983,9 @@ async function startServer() {
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`5ive7even server listening on port ${PORT}`);
+    void validatePaystackServerKey().catch(() => {
+      // non-blocking cache warm-up
+    });
   });
 }
 

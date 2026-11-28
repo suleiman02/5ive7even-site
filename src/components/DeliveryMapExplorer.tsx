@@ -775,9 +775,9 @@ export function DeliveryMapExplorer({onStartOrder}: {onStartOrder?: () => void})
   return (
     <section
       id="zones"
-      className="py-12 md:py-16 border-b border-zinc-900/[0.08] dark:border-white/[0.08]"
+      className="py-8 md:py-14 border-b border-zinc-900/[0.08] dark:border-white/[0.08]"
     >
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-8">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
             <h2 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-zinc-950 dark:text-white">
@@ -792,9 +792,9 @@ export function DeliveryMapExplorer({onStartOrder}: {onStartOrder?: () => void})
           </p>
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-stretch">
           {/* Left Panel: Search, Zone Table, Live Pin Readout */}
-          <div className="lg:col-span-5 flex flex-col justify-between gap-6 rounded-2xl p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08]">
+          <div className="lg:col-span-5 flex flex-col justify-between gap-5 rounded-2xl p-4 sm:p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08]">
             <div className="space-y-5">
               {hasMapsKey ? (
                 <PlacesSearchInput
@@ -989,8 +989,8 @@ export function DeliveryMapExplorer({onStartOrder}: {onStartOrder?: () => void})
             </div>
           </div>
 
-          {/* Right Panel: Interactive Google Map (Fixed explicit height across all viewports per CF2) */}
-          <div className="lg:col-span-7 rounded-2xl overflow-hidden border border-zinc-900/[0.08] dark:border-white/[0.08] bg-zinc-950 h-[380px] md:h-[480px] lg:h-[560px] relative">
+          {/* Right Panel: Interactive Google Map (Responsive fixed height across all viewports) */}
+          <div className="lg:col-span-7 rounded-2xl overflow-hidden border border-zinc-900/[0.08] dark:border-white/[0.08] bg-zinc-950 h-[320px] sm:h-[440px] lg:h-[540px] relative">
             {hasMapsKey ? (
               <InteractiveGoogleMapCanvas onRouteInfo={handleRouteInfo} />
             ) : (

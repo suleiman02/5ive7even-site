@@ -20,6 +20,7 @@ import {AdminAuthModal} from './components/AdminAuthModal';
 import {WhatsAppOrderModal} from './components/WhatsAppOrderModal';
 import {AccountModal, AccountModalTab} from './components/AccountModal';
 import {SiteAssistantWidget} from './components/SiteAssistantWidget';
+import {SiteTutorialModal} from './components/SiteTutorialModal';
 import {Footer} from './components/Footer';
 import {MenuItem, OrderRecord} from './types/controlSheet';
 import {buildWhatsAppQuickOrderUrl} from './utils/whatsapp';
@@ -101,7 +102,12 @@ function AppShell() {
   const [paymentFeedbackMsg, setPaymentFeedbackMsg] = useState('');
   const [adminAuthOpen, setAdminAuthOpen] = useState(false);
   const [controlHubOpen, setControlHubOpen] = useState(false);
+  const [tutorialOpen, setTutorialOpen] = useState(false);
   const paystackCallbackHandledRef = useRef(false);
+  const queuedPaystackCbRef = useRef<ReturnType<typeof parsePaystackCallbackFromLocation> | null>(
+    null
+  );
+  const paystackGraceTimerRef = useRef<number | null>(null);
 
   const openAccountModal = useCallback((tab: AccountModalTab = 'orders') => {
     setAccountTab(tab);
@@ -198,39 +204,70 @@ function AppShell() {
     };
   }, []);
 
-  // Handle redirect return from Paystack back to Payment Feedback
+  // Handle redirect return from Paystack back to Payment Feedback (waits cleanly for Firestore orders if needed)
   useEffect(() => {
     if (!authReady || paystackCallbackHandledRef.current) return;
-    const cb = parsePaystackCallbackFromLocation();
-    if (!cb.isCallback) return;
 
-    paystackCallbackHandledRef.current = true;
-    setGuestAccess(true);
+    if (!queuedPaystackCbRef.current) {
+      const parsed = parsePaystackCallbackFromLocation();
+      if (!parsed.isCallback) return;
+      queuedPaystackCbRef.current = parsed;
+      setGuestAccess(true);
 
-    // Strip query params so refreshing doesn't replay the callback
-    try {
-      const cleanUrl =
-        window.location.pathname + (window.location.hash || '');
-      window.history.replaceState(null, '', cleanUrl);
-    } catch {
-      // ignore history errors
+      // Strip query params immediately so refreshing doesn't replay the callback
+      try {
+        const cleanUrl =
+          window.location.pathname + (window.location.hash || '');
+        window.history.replaceState(null, '', cleanUrl);
+      } catch {
+        // ignore history errors
+      }
     }
+
+    const cb = queuedPaystackCbRef.current;
+    if (!cb) return;
 
     const pending = readPendingPaystackAttempt();
     const targetOrderId = cb.orderId || pending?.orderId || orders[0]?.order_id || '';
     const targetOrder =
-      orders.find((o) => o.order_id === targetOrderId) ?? orders[0] ?? null;
+      (targetOrderId
+        ? orders.find((o) => o.order_id === targetOrderId)
+        : undefined) ??
+      (!cb.orderId ? orders[0] : undefined) ??
+      null;
 
-    if (!targetOrder) {
-      pushToast('Returned from Paystack checkout.', 'info');
-      return;
-    }
-
-    const refToVerify = cb.reference || pending?.reference || '';
     const isExplicitCancelOrFail =
       cb.statusParam === 'cancelled' ||
       cb.statusParam === 'canceled' ||
       cb.statusParam === 'failed';
+
+    if (!targetOrder) {
+      if (paystackGraceTimerRef.current === null) {
+        paystackGraceTimerRef.current = window.setTimeout(() => {
+          paystackGraceTimerRef.current = null;
+          if (paystackCallbackHandledRef.current) return;
+          paystackCallbackHandledRef.current = true;
+          queuedPaystackCbRef.current = null;
+          clearPendingPaystackAttempt();
+          pushToast(
+            isExplicitCancelOrFail
+              ? 'Payment was cancelled on Paystack — open your order to retry.'
+              : 'Returned from Paystack checkout.',
+            isExplicitCancelOrFail ? 'error' : 'info'
+          );
+        }, 1800);
+      }
+      return;
+    }
+
+    if (paystackGraceTimerRef.current !== null) {
+      window.clearTimeout(paystackGraceTimerRef.current);
+      paystackGraceTimerRef.current = null;
+    }
+    paystackCallbackHandledRef.current = true;
+    queuedPaystackCbRef.current = null;
+
+    const refToVerify = cb.reference || pending?.reference || '';
 
     const broadcastOutcome = (
       outcome: 'success' | 'failed',
@@ -370,6 +407,48 @@ function AppShell() {
 
     void resolveCallback();
   }, [authReady, orders, updateOrderPayment, pushToast]);
+
+  useEffect(() => {
+    return () => {
+      if (paystackGraceTimerRef.current !== null) {
+        window.clearTimeout(paystackGraceTimerRef.current);
+      }
+    };
+  }, []);
+
+  const openTutorial = useCallback(() => {
+    setTutorialOpen(true);
+    try {
+      localStorage.setItem('5ive7even_tutorial_seen', '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  const closeTutorial = useCallback(() => {
+    setTutorialOpen(false);
+    try {
+      localStorage.setItem('5ive7even_tutorial_seen', '1');
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
+
+  // Offer quick spotlight tutorial once on first storefront visit (never interrupt payment callbacks)
+  useEffect(() => {
+    if (booting || !authReady) return;
+    if (!user && !guestAccess) return;
+    if (confirmedOrder || queuedPaystackCbRef.current) return;
+    try {
+      if (localStorage.getItem('5ive7even_tutorial_seen')) return;
+      const timer = window.setTimeout(() => {
+        openTutorial();
+      }, 900);
+      return () => window.clearTimeout(timer);
+    } catch {
+      // ignore storage errors
+    }
+  }, [booting, authReady, user, guestAccess, confirmedOrder, openTutorial]);
 
   useEffect(() => {
     if (typeof BroadcastChannel === 'undefined') return;
@@ -569,7 +648,7 @@ function AppShell() {
   }
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAF9F7] text-zinc-900 dark:bg-[#0A0A0B] dark:text-zinc-100">
+    <div className="min-h-[100dvh] flex flex-col overflow-x-clip bg-[#FAF9F7] text-zinc-900 dark:bg-[#0A0A0B] dark:text-zinc-100">
       {mapsQuotaExceeded && (
         <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
           <span>
@@ -603,6 +682,7 @@ function AppShell() {
             requireConfirmedLocation(() => navigateToSection('menu'))
           }
           onZonesClick={() => navigateToSection('zones')}
+          onOpenTutorial={openTutorial}
         />
         <MenuSection
           onSelectItem={(item) => setSelectedItem(item)}
@@ -775,12 +855,20 @@ function AppShell() {
         collapsed={isScrolled}
         onNavigate={navigateToSection}
         onOpenCart={() => setCartOpen(true)}
+        onOpenTutorial={openTutorial}
+      />
+
+      <SiteTutorialModal
+        open={tutorialOpen}
+        onClose={closeTutorial}
+        onNavigate={navigateToSection}
+        onOpenCart={() => setCartOpen(true)}
       />
 
       {/* Toast Stack */}
       <div
         aria-live="polite"
-        className="fixed bottom-32 md:bottom-20 right-4 z-[60] flex flex-col gap-2 max-w-xs w-full pointer-events-none"
+        className="fixed bottom-32 md:bottom-20 right-3 sm:right-4 z-[60] flex flex-col gap-2 max-w-[calc(100%-1.5rem)] sm:max-w-xs w-full pointer-events-none"
       >
         <AnimatePresence>
           {toasts.map((t) => (

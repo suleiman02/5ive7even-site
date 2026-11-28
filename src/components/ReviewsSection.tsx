@@ -116,7 +116,7 @@ export function ReviewsSection() {
           </div>
 
           {/* Quick Feedback Form */}
-          <div className="lg:col-span-4 rounded-2xl p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08]">
+          <div className="lg:col-span-4 rounded-2xl p-4 sm:p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08]">
             <div className="flex items-center gap-2">
               <MessageSquarePlus className="w-4 h-4 text-amber-500" />
               <h3 className="font-display text-base font-bold text-zinc-950 dark:text-white">

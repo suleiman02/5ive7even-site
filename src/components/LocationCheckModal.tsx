@@ -324,7 +324,7 @@ export function LocationCheckModal({
             animate={{opacity: 1, y: 0, scale: 1}}
             exit={{opacity: 0, y: 12, scale: 0.97}}
             transition={{duration: 0.2, ease: [0.16, 1, 0.3, 1]}}
-            className="relative w-full max-w-md max-h-[90vh] overflow-y-auto rounded-2xl bg-[#FAF9F7] dark:bg-[#131316] border border-zinc-900/10 dark:border-white/10 shadow-2xl p-6 space-y-5"
+            className="relative w-full max-w-md max-h-[92dvh] overflow-y-auto rounded-2xl bg-[#FAF9F7] dark:bg-[#131316] border border-zinc-900/10 dark:border-white/10 shadow-2xl p-4 sm:p-6 space-y-5"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
@@ -333,7 +333,7 @@ export function LocationCheckModal({
                 </span>
                 <div>
                   <p className="text-[11px] font-mono font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
-                    Step 1 · Confirm Delivery Range
+                    Confirm Delivery Range
                   </p>
                   <h2
                     id="location-gate-title"

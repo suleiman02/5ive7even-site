@@ -96,7 +96,7 @@ export function Header({
 
       {/* Strict 3-Zone Top Bar */}
       <header className="sticky top-0 z-40 h-14 md:h-16 bg-[#FAF9F7]/90 dark:bg-[#0A0A0B]/90 backdrop-blur-md border-b border-zinc-900/[0.08] dark:border-white/[0.08]">
-        <div className="max-w-6xl mx-auto h-full px-4 sm:px-6 flex items-center justify-between gap-8">
+        <div className="max-w-6xl mx-auto h-full px-3.5 sm:px-6 flex items-center justify-between gap-3 sm:gap-8">
           {/* Zone 1: Single-line Brand Wordmark */}
           <a
             href="#home"

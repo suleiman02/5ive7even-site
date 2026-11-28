@@ -150,7 +150,10 @@ export function OrderTrackerSection({
       id="track"
       className="py-8 md:py-14 border-b border-zinc-900/[0.08] dark:border-white/[0.08]"
     >
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
+      <div
+        data-tutorial="track-order"
+        className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8"
+      >
         {/* Section Header + Search */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
@@ -250,7 +253,7 @@ export function OrderTrackerSection({
             )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8 items-start">
             {/* Left: Filterable Order History List */}
             <div className="lg:col-span-5 space-y-4">
               <div className="flex items-center justify-between gap-2">
@@ -337,21 +340,21 @@ export function OrderTrackerSection({
 
             {/* Right: Selected Order Live Timeline, Visual Prep Countdown & Receipt */}
             {activeOrder && (
-              <div className="lg:col-span-7 rounded-2xl p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08] space-y-6">
-                <div className="flex flex-wrap items-start justify-between gap-4 pb-5 border-b border-zinc-900/[0.06] dark:border-white/[0.06]">
-                  <div>
+              <div className="lg:col-span-7 rounded-2xl p-4 sm:p-6 bg-white dark:bg-[#131316] border border-zinc-900/[0.08] dark:border-white/[0.08] space-y-5 sm:space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 sm:gap-4 pb-4 sm:pb-5 border-b border-zinc-900/[0.06] dark:border-white/[0.06]">
+                  <div className="min-w-0">
                     <p className="font-mono text-xs text-zinc-500 dark:text-zinc-400 tabular-nums">
                       Order #{activeOrder.order_id} · {activeOrder.date_time}
                     </p>
-                    <h3 className="font-display text-xl font-bold text-zinc-950 dark:text-white mt-1">
+                    <h3 className="font-display text-lg sm:text-xl font-bold text-zinc-950 dark:text-white mt-1 truncate">
                       {activeOrder.customer_name}
                     </h3>
-                    <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
+                    <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5 break-words">
                       {activeOrder.address}
                     </p>
                   </div>
 
-                  <div className="text-right">
+                  <div className="text-left sm:text-right shrink-0">
                     <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
                       {activeOrder.order_status}
                     </span>

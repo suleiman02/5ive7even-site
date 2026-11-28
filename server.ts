@@ -273,7 +273,7 @@ async function validatePaystackServerKey(): Promise<{
   }
 }
 
-function resolveSafeAppOrigin(req: Request): string {
+function resolveSafeAppOrigin(req: Request, clientOrigin?: string): string {
   let refererOrigin = '';
   if (typeof req.headers.referer === 'string' && req.headers.referer.trim()) {
     try {
@@ -283,6 +283,7 @@ function resolveSafeAppOrigin(req: Request): string {
     }
   }
   const candidates = [
+    typeof clientOrigin === 'string' ? clientOrigin.trim() : '',
     typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '',
     refererOrigin,
     (process.env.APP_URL || '').trim(),
@@ -292,7 +293,12 @@ function resolveSafeAppOrigin(req: Request): string {
     if (!raw || raw === 'MY_APP_URL') continue;
     try {
       const parsed = new URL(raw);
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      const host = parsed.hostname.toLowerCase();
+      if (
+        (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        !host.endsWith('paystack.com') &&
+        !host.endsWith('paystack.shop')
+      ) {
         return parsed.origin;
       }
     } catch {
@@ -557,7 +563,10 @@ async function startServer() {
         )
       : undefined;
 
-    const appOrigin = resolveSafeAppOrigin(req);
+    const clientOrigin =
+      typeof req.body?.clientOrigin === 'string' ? req.body.clientOrigin : '';
+    const isInlineMode = req.body?.inline === true;
+    const appOrigin = resolveSafeAppOrigin(req, clientOrigin);
     const attemptSuffix = Date.now().toString(36).toUpperCase().slice(-5);
     const reference = `${orderId}-${attemptSuffix}`;
     const callbackUrl = `${appOrigin}/?paystack_callback=1&order_id=${encodeURIComponent(orderId)}`;
@@ -578,7 +587,7 @@ async function startServer() {
           callback_url: callbackUrl,
           ...(channels && channels.length > 0 ? {channels} : {}),
           metadata: {
-            cancel_action: cancelActionUrl,
+            ...(isInlineMode ? {} : {cancel_action: cancelActionUrl}),
             order_id: orderId,
             customer_name: customerName,
             phone,
@@ -753,7 +762,7 @@ async function startServer() {
     if (!ai) {
       res.status(503).json({
         error:
-          'Live chat assistant is currently unavailable. Try the 5-Step Site Tutorial or reach us on WhatsApp.',
+          'Live chat assistant is currently unavailable. Try the Quick Feature Tutorial or reach us on WhatsApp.',
       });
       return;
     }
@@ -798,7 +807,7 @@ async function startServer() {
       '- Delivery Zones: Kubwa, Gwarinpa, Dakwa and nearby within max delivery radius (default 12 km across Zones 1-4). Users can search their street, click Use My Location, or drag the pin on the Delivery Zones map.',
       '- Checkout & Payment Redirect: Health/allergy confirmation checkbox is required before checkout. Confirming an order creates Order #57-XXXX and redirects to the Paystack Payment Page; after paying, customers send their transaction receipt & order number on WhatsApp.',
       '- Loyalty & Promos: Customers earn 1 loyalty stamp & points once an order is Delivered (7 stamps or 500 pts = ₦1,000 reward). Email discount codes go in the Bag discount bar.',
-      '- Navigation & Tutorial: You can suggest clicking action buttons to jump to sections (#home, #menu, #zones, #track, #reviews), open the Bag, open the interactive 5-step Site Tutorial, or message WhatsApp directly.',
+      '- Navigation & Tutorial: You can suggest clicking action buttons to jump to sections (#home, #menu, #zones, #track, #reviews), open the Bag, launch the interactive feature highlight Tutorial (Add to Cart, Add Discount, Track Order, Order on WhatsApp), or message WhatsApp directly.',
       '- Troubleshooting Common Errors:',
       '  * "1 drink is required for each order": Pick a drink inside the Combo customizer or in the Required Drink box inside Your Bag.',
       '  * "Please confirm your health & allergy check": Scroll down inside Checkout and tick the Required allergy/dietary confirmation box.',
@@ -937,7 +946,7 @@ async function startServer() {
       }
       res.status(502).json({
         error:
-          'Live assistant is temporarily unavailable. You can use the 5-Step Site Tutorial or contact us on WhatsApp.',
+          'Live assistant is temporarily unavailable. You can open the Quick Feature Tutorial or contact us on WhatsApp.',
       });
     }
   });

@@ -1,5 +1,6 @@
-import React, {createContext, useCallback, useContext, useEffect, useState} from 'react';
+import React, {createContext, useCallback, useContext, useEffect, useRef, useState} from 'react';
 import {
+  getRedirectResult,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
@@ -49,6 +50,7 @@ interface AuthContextValue {
   authReady: boolean;
   authBusy: boolean;
   authError: string | null;
+  authPopupBlocked: boolean;
   profile: UserProfileRecord | null;
   savedCards: SavedCardRecord[];
   remoteOrders: OrderRecord[];
@@ -114,6 +116,8 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
   const [authReady, setAuthReady] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [authPopupBlocked, setAuthPopupBlocked] = useState(false);
+  const authBusyRef = useRef(false);
   const [profile, setProfile] = useState<UserProfileRecord | null>(null);
   const [savedCards, setSavedCards] = useState<SavedCardRecord[]>([]);
   const [remoteOrders, setRemoteOrders] = useState<OrderRecord[]>([]);
@@ -126,12 +130,24 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
       user.email?.toLowerCase() === ADMIN_EMAIL.toLowerCase()
   );
 
-  // Watch auth state
+  // Watch auth state & settle any pending redirect result
   useEffect(() => {
+    void getRedirectResult(auth).catch((err) => {
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as {code?: unknown}).code || '')
+          : '';
+      if (code && code !== 'auth/no-auth-event') {
+        console.warn('Auth redirect check:', code);
+      }
+    });
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
-      if (!nextUser) {
+      if (nextUser) {
+        setAuthError(null);
+        setAuthPopupBlocked(false);
+      } else {
         setProfile(null);
         setSavedCards([]);
         setRemoteOrders([]);
@@ -333,24 +349,77 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     };
   }, [user, isFirebaseAdmin]);
 
-  const clearAuthError = useCallback(() => setAuthError(null), []);
+  const clearAuthError = useCallback(() => {
+    setAuthError(null);
+    setAuthPopupBlocked(false);
+  }, []);
 
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
+    if (authBusyRef.current) return false;
+    authBusyRef.current = true;
     setAuthBusy(true);
     setAuthError(null);
+    setAuthPopupBlocked(false);
     try {
       await signInWithPopup(auth, googleProvider);
       return true;
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Could not complete Google sign-in.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('Sign-in was cancelled or blocked. Please allow popups and try again.');
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as {code?: unknown}).code || '')
+          : '';
+      const rawMsg = err instanceof Error ? err.message : '';
+      console.warn('Google sign-in error:', code || rawMsg);
+
+      if (code === 'auth/cancelled-popup-request') {
+        return false;
       }
+
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/user-cancelled' ||
+        rawMsg.includes('popup-closed-by-user')
+      ) {
+        setAuthError(
+          'Google sign-in window was closed before finishing. Tap Continue with Google again, or browse as Guest.'
+        );
+        return false;
+      }
+
+      if (code === 'auth/popup-blocked' || rawMsg.includes('popup-blocked')) {
+        setAuthPopupBlocked(true);
+        setAuthError(
+          'Your browser blocked the sign-in window. Allow popups for this site or open this page in a new tab to sign in.'
+        );
+        return false;
+      }
+
+      if (code === 'auth/unauthorized-domain') {
+        const host =
+          typeof window !== 'undefined' ? window.location.hostname : 'this host';
+        setAuthPopupBlocked(true);
+        setAuthError(
+          `Google sign-in is not yet authorized on ${host}. You can browse as Guest or continue in Firebase Authorized Domains.`
+        );
+        return false;
+      }
+
+      if (code === 'auth/network-request-failed') {
+        setAuthError(
+          'Network error reaching Google sign-in. Check your connection and try again.'
+        );
+        return false;
+      }
+
+      setAuthPopupBlocked(true);
+      setAuthError(
+        code
+          ? `Could not finish Google sign-in (${code.replace('auth/', '')}). Try opening in a new tab or browse as Guest.`
+          : 'Could not complete Google sign-in right now. Try again or browse as Guest.'
+      );
       return false;
     } finally {
+      authBusyRef.current = false;
       setAuthBusy(false);
     }
   }, []);
@@ -640,6 +709,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         authReady,
         authBusy,
         authError,
+        authPopupBlocked,
         profile,
         savedCards,
         remoteOrders,

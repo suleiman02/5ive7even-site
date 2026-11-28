@@ -250,11 +250,13 @@ export function MenuSection({
       className="py-8 md:py-14 border-b border-zinc-900/[0.08] dark:border-white/[0.08]"
     >
       <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
-        {isSyncing ? (
-          <LimitedOfferSkeleton />
-        ) : (
-          <LimitedTimeOfferBanner onAppliedOffer={onAppliedPromo} />
-        )}
+        <div data-tutorial="discount-promo">
+          {isSyncing ? (
+            <LimitedOfferSkeleton />
+          ) : (
+            <LimitedTimeOfferBanner onAppliedOffer={onAppliedPromo} />
+          )}
+        </div>
 
         {/* Header + Animated Segmented Category Filter */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
@@ -340,7 +342,7 @@ export function MenuSection({
                     ? `Outside Delivery Zone (${deliveryPin.distanceKm} km > ${settings.max_radius_km} km max)`
                     : locationConfirmed && deliveryPin.withinRadius
                       ? `Delivering to ${deliveryPin.address}`
-                      : 'Step 1: Track or confirm your delivery location first'}
+                      : 'Confirm your delivery location before ordering'}
                 </p>
                 <p className="text-[11px] text-zinc-600 dark:text-zinc-300 mt-0.5">
                   {locationConfirmed && !deliveryPin.withinRadius
@@ -400,6 +402,7 @@ export function MenuSection({
 
         {/* Product Grid (shimmer skeleton screen loaders while fetching/filtering + per-image skeleton overlay) */}
         <div
+          data-tutorial="menu-cart"
           aria-busy={showMenuGridSkeleton}
           aria-label={showMenuGridSkeleton ? 'Loading menu items' : 'Menu items'}
           className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6"
@@ -486,7 +489,7 @@ export function MenuSection({
                       )}
                     </div>
 
-                    <div className="p-5 space-y-2">
+                    <div className="p-4 sm:p-5 space-y-2">
                       <div className="flex items-center justify-between gap-2 text-xs text-zinc-500 dark:text-zinc-400">
                         <span>
                           {item.category} · {item.size}
@@ -528,7 +531,7 @@ export function MenuSection({
                     </div>
                   </div>
 
-                  <div className="px-5 pb-5 pt-2 flex items-center justify-between gap-3 border-t border-zinc-900/[0.05] dark:border-white/[0.05]">
+                  <div className="px-4 sm:px-5 pb-4 sm:pb-5 pt-2.5 flex items-center justify-between gap-3 border-t border-zinc-900/[0.05] dark:border-white/[0.05]">
                     <span className="font-mono text-base font-semibold text-zinc-950 dark:text-white tabular-nums">
                       {formatNaira(item.price)}
                     </span>

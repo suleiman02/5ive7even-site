@@ -6,6 +6,7 @@ import {
   Check,
   Clock,
   CreditCard,
+  ExternalLink,
   History,
   Lock,
   LogIn,
@@ -56,6 +57,7 @@ export function AccountModal({
     user,
     authBusy,
     authError,
+    authPopupBlocked,
     profile,
     savedCards,
     signInWithGoogle,
@@ -234,7 +236,7 @@ export function AccountModal({
             animate={{opacity: 1, y: 0, scale: 1}}
             exit={{opacity: 0, y: 16, scale: 0.98}}
             transition={{duration: 0.2, ease: [0.16, 1, 0.3, 1]}}
-            className="relative w-full sm:max-w-lg max-h-[90vh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#FAF9F7] dark:bg-[#131316] border border-zinc-900/10 dark:border-white/10 shadow-2xl overflow-hidden"
+            className="relative w-full sm:max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl sm:rounded-2xl bg-[#FAF9F7] dark:bg-[#131316] border border-zinc-900/10 dark:border-white/10 shadow-2xl overflow-hidden"
           >
             {/* Header */}
             <div className="px-5 py-4 border-b border-zinc-900/[0.08] dark:border-white/[0.08] flex items-center justify-between gap-3">
@@ -309,7 +311,7 @@ export function AccountModal({
             </div>
 
             {!user ? (
-              <div className="p-6 space-y-5">
+              <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
                 <div className="space-y-2.5 text-xs text-zinc-600 dark:text-zinc-300">
                   <div className="p-3.5 rounded-xl bg-white dark:bg-[#17171B] border border-zinc-900/[0.08] dark:border-white/[0.08] flex items-start gap-3">
                     <History className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
@@ -336,9 +338,27 @@ export function AccountModal({
                 </div>
 
                 {authError && (
-                  <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-500 flex items-center gap-2">
-                    <AlertCircle className="w-4 h-4 shrink-0" />
-                    <span>{authError}</span>
+                  <div
+                    role="alert"
+                    className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-600 dark:text-red-400 space-y-2"
+                  >
+                    <div className="flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span className="leading-relaxed">{authError}</span>
+                    </div>
+                    {(authPopupBlocked ||
+                      (typeof window !== 'undefined' && window.self !== window.top)) &&
+                      typeof window !== 'undefined' && (
+                        <a
+                          href={window.location.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 font-semibold underline text-zinc-900 dark:text-white"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Open in New Tab to Sign In</span>
+                        </a>
+                      )}
                   </div>
                 )}
 

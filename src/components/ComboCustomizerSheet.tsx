@@ -214,7 +214,7 @@ export function ComboCustomizerSheet({
                 onClose();
               }
             }}
-            className="relative w-full md:max-w-lg max-h-[90vh] flex flex-col rounded-t-3xl md:rounded-2xl bg-[#FAF9F7] dark:bg-[#131316] border border-zinc-900/10 dark:border-white/10 shadow-2xl overflow-hidden"
+            className="relative w-full md:max-w-lg max-h-[92dvh] flex flex-col rounded-t-3xl md:rounded-2xl bg-[#FAF9F7] dark:bg-[#131316] border border-zinc-900/10 dark:border-white/10 shadow-2xl overflow-hidden"
           >
             {/* Mobile Drag Handle */}
             <div className="md:hidden pt-2.5 pb-1 flex justify-center">

@@ -6,7 +6,7 @@ export function Footer() {
   const {settings, theme, toggleTheme} = useStore();
 
   return (
-    <footer className="pb-20 md:pb-12 pt-12 bg-[#FAF9F7] dark:bg-[#0A0A0B]">
+    <footer className="pb-28 md:pb-12 pt-10 sm:pt-12 bg-[#FAF9F7] dark:bg-[#0A0A0B]">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-10">
         <div className="grid grid-cols-1 md:grid-cols-12 gap-8">
           {/* Brand Summary */}

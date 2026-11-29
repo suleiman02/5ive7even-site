@@ -879,6 +879,7 @@ function AppShell() {
             feedbackMessage={paymentFeedbackMsg}
             autoRedirectWhatsApp={paymentRedirectToWa}
             paystackApiConfigured={paystackApiConfigured}
+            onPaystackApiDetected={() => setPaystackApiConfigured(true)}
             onClose={() => {
               setConfirmedOrder(null);
               setPaymentModalView(undefined);

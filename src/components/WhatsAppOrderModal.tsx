@@ -43,6 +43,7 @@ interface WhatsAppOrderModalProps {
   feedbackMessage?: string;
   autoRedirectWhatsApp?: boolean;
   paystackApiConfigured?: boolean;
+  onPaystackApiDetected?: () => void;
   onClose: () => void;
   onTrackOrder: () => void;
 }
@@ -54,6 +55,7 @@ export function WhatsAppOrderModal({
   feedbackMessage,
   autoRedirectWhatsApp = false,
   paystackApiConfigured = false,
+  onPaystackApiDetected,
   onClose,
   onTrackOrder,
 }: WhatsAppOrderModalProps) {
@@ -129,7 +131,13 @@ export function WhatsAppOrderModal({
     [settings.paystack_link, order, customerEmail, attemptReference]
   );
 
-  const hasPaystackOption = paystackApiConfigured || Boolean(paystackLinkUrl);
+  const paystackPublicKey = useMemo(() => {
+    const raw = (import.meta.env?.VITE_PAYSTACK_PUBLIC_KEY || '').trim();
+    return /^pk_(live|test)_[a-zA-Z0-9]{12,}$/.test(raw) ? raw : '';
+  }, []);
+
+  const hasPaystackOption =
+    paystackApiConfigured || Boolean(paystackPublicKey) || Boolean(paystackLinkUrl);
 
   const effectiveOrder = useMemo(() => {
     if (!order) return null;
@@ -326,57 +334,161 @@ export function WhatsAppOrderModal({
 
     const preferHostedCheckout =
       forceNewTab || isEmbeddedViewport() || isSamsungBrowser();
+    const resolvedEmail =
+      customerEmail && customerEmail.includes('@')
+        ? customerEmail
+        : 'guest@5ive7even.com';
 
-    try {
-      if (paystackApiConfigured) {
-        const res = await fetch('/api/paystack/initialize', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({
-            orderId: order.order_id,
-            email: customerEmail,
-            customerName: order.customer_name,
-            phone: order.phone,
-            items: order.items,
-            subtotal: order.subtotal,
-            deliveryFee: order.delivery_fee,
-            total: order.total,
-            address: order.address,
-            channels: ['card', 'bank', 'ussd', 'bank_transfer'],
-            inline: !preferHostedCheckout,
-            clientOrigin:
-              typeof window !== 'undefined' ? window.location.origin : '',
-          }),
+    const launchInlineWithPublicKey = (): boolean => {
+      if (!paystackPublicKey || forceNewTab) return false;
+      try {
+        const nameParts = order.customer_name.trim().split(/\s+/).filter(Boolean);
+        const firstName = nameParts[0] || '5ive7even';
+        const lastName = nameParts.slice(1).join(' ') || 'Customer';
+        const ref = attemptReference;
+        setRefInput(ref);
+        setUsedPaystackLinkFlow(false);
+        savePendingPaystackAttempt({
+          orderId: order.order_id,
+          reference: ref,
+          total: order.total,
+          mode: 'link',
+          createdAt: Date.now(),
         });
 
-        const rawText = await res.text();
-        let data: {
-          ok?: boolean;
-          authorization_url?: string;
-          access_code?: string;
-          reference?: string;
-          invalidKey?: boolean;
-          error?: string;
-        } = {};
-        try {
-          data = JSON.parse(rawText);
-        } catch {
-          // non-JSON response
-        }
+        let loaded = false;
+        const loadGuard = window.setTimeout(() => {
+          if (loaded) return;
+          setLaunchingPaystack(false);
+          setPaystackOpenedTab(true);
+        }, 4000);
 
-        if (!res.ok || !data.ok || !data.authorization_url) {
-          if (launchConfiguredPaystackLink()) {
+        const popup = new PaystackPop() as unknown as {
+          newTransaction: (options: {
+            key: string;
+            email: string;
+            amount: number;
+            currency: string;
+            reference: string;
+            firstName?: string;
+            lastName?: string;
+            phone?: string;
+            channels?: string[];
+            metadata?: Record<string, unknown>;
+            onLoad?: () => void;
+            onSuccess?: (trx?: {reference?: string}) => void;
+            onCancel?: () => void;
+            onError?: () => void;
+          }) => void;
+        };
+        popup.newTransaction({
+          key: paystackPublicKey,
+          email: resolvedEmail,
+          amount: Math.max(100, Math.round(order.total)) * 100,
+          currency: 'NGN',
+          reference: ref,
+          firstName,
+          lastName,
+          phone: order.phone.trim() || undefined,
+          channels: ['card', 'bank', 'ussd', 'bank_transfer'],
+          metadata: {
+            order_id: order.order_id,
+            customer_name: order.customer_name,
+            phone: order.phone,
+            address: order.address,
+            custom_fields: [
+              {display_name: 'Order ID', variable_name: 'order_id', value: order.order_id},
+              {display_name: 'Customer', variable_name: 'customer_name', value: order.customer_name},
+            ],
+          },
+          onLoad: () => {
+            loaded = true;
+            window.clearTimeout(loadGuard);
             setLaunchingPaystack(false);
-            return;
-          }
-          const rawErr = data.error || 'Could not start Paystack checkout.';
-          throw new Error(
-            data.invalidKey || /invalid key/i.test(rawErr)
-              ? 'Paystack checkout could not start because the server API key is invalid and no Paystack Payment Link is saved in Control Hub → Settings yet.'
-              : rawErr
-          );
-        }
+          },
+          onSuccess: (trx?: {reference?: string}) => {
+            loaded = true;
+            window.clearTimeout(loadGuard);
+            setLaunchingPaystack(false);
+            const finalRef = trx?.reference || ref;
+            setRefInput(finalRef);
+            clearPendingPaystackAttempt();
+            vibrateOrderPlaced();
+            setStatusFeedback(`Payment confirmed (${finalRef})`);
+            updateOrderPayment(order.order_id, 'Paid', finalRef, 'Paystack');
+            setPaymentOutcome('success');
+            setView('result');
+            directToWhatsAppWithPaidOrder(finalRef, 'Paystack', 900);
+          },
+          onCancel: () => {
+            loaded = true;
+            window.clearTimeout(loadGuard);
+            setLaunchingPaystack(false);
+            clearPendingPaystackAttempt();
+            vibrateWarning();
+            setStatusFeedback(
+              'Payment was cancelled on Paystack — you can retry whenever you are ready.'
+            );
+            updateOrderPayment(order.order_id, 'Pending', '');
+            setPaymentOutcome('failed');
+            setView('result');
+          },
+          onError: () => {
+            loaded = true;
+            window.clearTimeout(loadGuard);
+            setLaunchingPaystack(false);
+            if (!launchConfiguredPaystackLink()) {
+              setPaystackError('Unable to open Paystack checkout right now.');
+            }
+          },
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    };
 
+    try {
+      // Always attempt direct server-side initialization first so both logged-in and guest orders
+      // skip the First Name / Last Name / Email / Amount page and go straight to payment options.
+      const res = await fetch('/api/paystack/initialize', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          orderId: order.order_id,
+          email: resolvedEmail,
+          customerName: order.customer_name,
+          phone: order.phone,
+          items: order.items,
+          subtotal: order.subtotal,
+          deliveryFee: order.delivery_fee,
+          total: order.total,
+          address: order.address,
+          channels: ['card', 'bank', 'ussd', 'bank_transfer'],
+          inline: !preferHostedCheckout,
+          clientOrigin:
+            typeof window !== 'undefined' ? window.location.origin : '',
+        }),
+      });
+
+      const rawText = await res.text();
+      let data: {
+        ok?: boolean;
+        configured?: boolean;
+        authorization_url?: string;
+        access_code?: string;
+        reference?: string;
+        invalidKey?: boolean;
+        error?: string;
+      } = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        // non-JSON response (e.g. 404 HTML on pure static hosts)
+      }
+
+      if (res.ok && data.ok && data.authorization_url) {
+        onPaystackApiDetected?.();
         const liveRef = data.reference || attemptReference;
         const authUrl = data.authorization_url;
         setRefInput(liveRef);
@@ -459,15 +571,25 @@ export function WhatsAppOrderModal({
         return;
       }
 
+      if (launchInlineWithPublicKey()) {
+        return;
+      }
+
       setLaunchingPaystack(false);
       if (launchConfiguredPaystackLink()) {
         return;
       }
 
-      setPaystackError(
-        'No Paystack checkout link is configured yet in Control Hub → Settings.'
+      const rawErr = data.error || 'Could not start Paystack checkout.';
+      throw new Error(
+        data.invalidKey || /invalid key/i.test(rawErr)
+          ? 'Paystack checkout could not start because the server API key is invalid and no Paystack Payment Link is saved in Control Hub → Settings yet.'
+          : rawErr
       );
     } catch (err) {
+      if (launchInlineWithPublicKey()) {
+        return;
+      }
       setLaunchingPaystack(false);
       if (launchConfiguredPaystackLink()) {
         return;
@@ -668,78 +790,34 @@ export function WhatsAppOrderModal({
                       </div>
                     </div>
 
-                    {!paystackApiConfigured && paystackLinkUrl ? (
-                      <a
-                        href={paystackLinkUrl}
-                        target={isEmbeddedViewport() ? '_blank' : undefined}
-                        rel={isEmbeddedViewport() ? 'noopener noreferrer' : undefined}
-                        onClick={() => {
-                          vibrateTap();
-                          savePendingPaystackAttempt({
-                            orderId: order.order_id,
-                            reference: attemptReference,
-                            total: order.total,
-                            mode: 'link',
-                            createdAt: Date.now(),
-                          });
-                          setRefInput(attemptReference);
-                          setLaunchedPaystackUrl(paystackLinkUrl);
-                          setUsedPaystackLinkFlow(true);
-                          if (isEmbeddedViewport()) {
-                            setPaystackOpenedTab(true);
-                          }
-                        }}
-                        className="w-full min-h-[48px] px-4 rounded-xl bg-[#0A2540] dark:bg-[#00C3F7] text-white dark:text-zinc-950 font-semibold text-sm hover:opacity-95 active:scale-[0.99] transition-all flex items-center justify-center gap-2 shadow-lg"
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        disabled={launchingPaystack}
+                        onClick={() => void handleLaunchPaystack(false)}
+                        className="w-full min-h-[48px] px-4 rounded-xl bg-[#0A2540] dark:bg-[#00C3F7] text-white dark:text-zinc-950 font-semibold text-sm hover:opacity-95 active:scale-[0.99] disabled:opacity-60 transition-all flex items-center justify-center gap-2 shadow-lg"
                       >
-                        <Lock className="w-4 h-4" />
-                        <span>Pay {formatNaira(order.total)} on Paystack</span>
-                        <ExternalLink className="w-3.5 h-3.5" />
-                      </a>
-                    ) : (
-                      <div className="space-y-2">
-                        <button
-                          type="button"
-                          disabled={launchingPaystack}
-                          onClick={() => void handleLaunchPaystack(false)}
-                          className="w-full min-h-[48px] px-4 rounded-xl bg-[#0A2540] dark:bg-[#00C3F7] text-white dark:text-zinc-950 font-semibold text-sm hover:opacity-95 active:scale-[0.99] disabled:opacity-60 transition-all flex items-center justify-center gap-2 shadow-lg"
-                        >
-                          {launchingPaystack ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <Lock className="w-4 h-4" />
-                          )}
-                          <span>
-                            {launchingPaystack
-                              ? 'Opening Paystack...'
-                              : `Pay ${formatNaira(order.total)} on Paystack`}
-                          </span>
-                        </button>
-                        {paystackLinkUrl ? (
-                          <button
-                            type="button"
-                            disabled={launchingPaystack}
-                            onClick={() => {
-                              vibrateTap();
-                              launchConfiguredPaystackLink();
-                            }}
-                            className="w-full py-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400 hover:text-amber-600 dark:hover:text-amber-400 inline-flex items-center justify-center gap-1 transition-colors"
-                          >
-                            <span>Or pay via Paystack Payment Link</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </button>
+                        {launchingPaystack ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
                         ) : (
-                          <button
-                            type="button"
-                            disabled={launchingPaystack}
-                            onClick={() => void handleLaunchPaystack(true)}
-                            className="w-full py-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400 hover:text-amber-600 dark:hover:text-amber-400 inline-flex items-center justify-center gap-1 transition-colors"
-                          >
-                            <span>Prefer opening Paystack in a new browser tab?</span>
-                            <ExternalLink className="w-3 h-3" />
-                          </button>
+                          <Lock className="w-4 h-4" />
                         )}
-                      </div>
-                    )}
+                        <span>
+                          {launchingPaystack
+                            ? 'Opening Paystack...'
+                            : `Pay ${formatNaira(order.total)} on Paystack`}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={launchingPaystack}
+                        onClick={() => void handleLaunchPaystack(true)}
+                        className="w-full py-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400 hover:text-amber-600 dark:hover:text-amber-400 inline-flex items-center justify-center gap-1 transition-colors"
+                      >
+                        <span>Prefer opening Paystack in a new browser tab?</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    </div>
 
                     {paystackOpenedTab && (
                       <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-2">

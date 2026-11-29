@@ -58,6 +58,7 @@ export function AccountModal({
     authBusy,
     authError,
     authPopupBlocked,
+    authDomainUnauthorized,
     profile,
     savedCards,
     signInWithGoogle,
@@ -346,8 +347,9 @@ export function AccountModal({
                       <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                       <span className="leading-relaxed">{authError}</span>
                     </div>
-                    {(authPopupBlocked ||
-                      (typeof window !== 'undefined' && window.self !== window.top)) &&
+                    {!authDomainUnauthorized &&
+                      (authPopupBlocked ||
+                        (typeof window !== 'undefined' && window.self !== window.top)) &&
                       typeof window !== 'undefined' && (
                         <a
                           href={window.location.href}

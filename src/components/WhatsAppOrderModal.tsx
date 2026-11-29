@@ -34,13 +34,14 @@ import {
   navigateToPaystackCheckout,
   savePendingPaystackAttempt,
 } from '../utils/payment';
-import {buildWhatsAppOrderUrl} from '../utils/whatsapp';
+import {buildWhatsAppOrderUrl, triggerWhatsAppLink} from '../utils/whatsapp';
 
 interface WhatsAppOrderModalProps {
   order: OrderRecord | null;
   initialView?: 'payment' | 'result';
   initialOutcome?: 'success' | 'failed';
   feedbackMessage?: string;
+  autoRedirectWhatsApp?: boolean;
   paystackApiConfigured?: boolean;
   onClose: () => void;
   onTrackOrder: () => void;
@@ -51,6 +52,7 @@ export function WhatsAppOrderModal({
   initialView,
   initialOutcome,
   feedbackMessage,
+  autoRedirectWhatsApp = false,
   paystackApiConfigured = false,
   onClose,
   onTrackOrder,
@@ -67,8 +69,10 @@ export function WhatsAppOrderModal({
   const [verifyingPaystack, setVerifyingPaystack] = useState(false);
   const [paystackOpenedTab, setPaystackOpenedTab] = useState(false);
   const [launchedPaystackUrl, setLaunchedPaystackUrl] = useState<string | null>(null);
+  const [usedPaystackLinkFlow, setUsedPaystackLinkFlow] = useState(false);
   const [paystackError, setPaystackError] = useState('');
   const [showManualFallback, setShowManualFallback] = useState(false);
+  const [waAutoOpening, setWaAutoOpening] = useState(false);
 
   useEffect(() => {
     if (!order) return;
@@ -76,9 +80,11 @@ export function WhatsAppOrderModal({
     setPaystackError('');
     setPaystackOpenedTab(false);
     setLaunchedPaystackUrl(null);
+    setUsedPaystackLinkFlow(false);
     setLaunchingPaystack(false);
     setVerifyingPaystack(false);
     setShowManualFallback(false);
+    setWaAutoOpening(false);
     setStatusFeedback(feedbackMessage || '');
 
     if (initialView) {
@@ -147,6 +153,67 @@ export function WhatsAppOrderModal({
     [order?.items]
   );
 
+  const directToWhatsAppWithPaidOrder = (
+    paidRef: string,
+    channelLabel = 'Paystack',
+    delayMs = 0
+  ) => {
+    if (!order) return;
+    const paidOrder: OrderRecord = {
+      ...order,
+      payment_status: 'Paid',
+      payment_reference: paidRef,
+      payment_method_label: channelLabel,
+    };
+    const paidWaUrl = buildWhatsAppOrderUrl(
+      settings.whatsapp,
+      paidOrder,
+      settings.business_name
+    );
+    setWaAutoOpening(true);
+    if (delayMs > 0) {
+      window.setTimeout(() => {
+        triggerWhatsAppLink(paidWaUrl);
+        setWaAutoOpening(false);
+      }, delayMs);
+    } else {
+      triggerWhatsAppLink(paidWaUrl);
+      window.setTimeout(() => setWaAutoOpening(false), 1800);
+    }
+  };
+
+  useEffect(() => {
+    if (
+      !order ||
+      !autoRedirectWhatsApp ||
+      view !== 'result' ||
+      paymentOutcome !== 'success' ||
+      order.payment_status !== 'Paid'
+    ) {
+      return;
+    }
+    setWaAutoOpening(true);
+    const paidWaUrl = buildWhatsAppOrderUrl(
+      settings.whatsapp,
+      order,
+      settings.business_name
+    );
+    const timer = window.setTimeout(() => {
+      triggerWhatsAppLink(paidWaUrl);
+      setWaAutoOpening(false);
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [
+    autoRedirectWhatsApp,
+    order?.order_id,
+    order?.payment_status,
+    order?.payment_reference,
+    view,
+    paymentOutcome,
+    settings.whatsapp,
+    settings.business_name,
+  ]);
+
   const launchConfiguredPaystackLink = (): boolean => {
     if (!order || !paystackLinkUrl) return false;
     savePendingPaystackAttempt({
@@ -158,11 +225,12 @@ export function WhatsAppOrderModal({
     });
     setRefInput(attemptReference);
     setLaunchedPaystackUrl(paystackLinkUrl);
+    setUsedPaystackLinkFlow(true);
     const navResult = navigateToPaystackCheckout(paystackLinkUrl);
     if (navResult === 'new_tab') {
       setPaystackOpenedTab(true);
       pushToast(
-        'Paystack opened in a new tab — confirm below once done.',
+        'Paystack opened — after paying, tap Confirm & Open WhatsApp.',
         'info'
       );
     }
@@ -222,6 +290,7 @@ export function WhatsAppOrderModal({
         updateOrderPayment(order.order_id, 'Paid', verifiedRef, channelLabel);
         setPaymentOutcome('success');
         setView('result');
+        directToWhatsAppWithPaidOrder(verifiedRef, channelLabel, 900);
         return;
       }
 
@@ -245,11 +314,18 @@ export function WhatsAppOrderModal({
     }
   };
 
+  const isSamsungBrowser = () =>
+    typeof navigator !== 'undefined' &&
+    /\bSamsungBrowser\b/i.test(navigator.userAgent);
+
   const handleLaunchPaystack = async (forceNewTab = false) => {
     if (!order || launchingPaystack) return;
     setPaystackError('');
     setLaunchingPaystack(true);
     vibrateTap();
+
+    const preferHostedCheckout =
+      forceNewTab || isEmbeddedViewport() || isSamsungBrowser();
 
     try {
       if (paystackApiConfigured) {
@@ -267,7 +343,7 @@ export function WhatsAppOrderModal({
             total: order.total,
             address: order.address,
             channels: ['card', 'bank', 'ussd', 'bank_transfer'],
-            inline: !forceNewTab,
+            inline: !preferHostedCheckout,
             clientOrigin:
               typeof window !== 'undefined' ? window.location.origin : '',
           }),
@@ -305,6 +381,7 @@ export function WhatsAppOrderModal({
         const authUrl = data.authorization_url;
         setRefInput(liveRef);
         setLaunchedPaystackUrl(authUrl);
+        setUsedPaystackLinkFlow(false);
         savePendingPaystackAttempt({
           orderId: order.order_id,
           reference: liveRef,
@@ -313,21 +390,33 @@ export function WhatsAppOrderModal({
           createdAt: Date.now(),
         });
 
-        // Open Paystack InlineJS checkout in-app using server-issued access_code so Cancel Payment never leaves the order page
-        if (!forceNewTab && data.access_code) {
+        // Use full hosted Paystack checkout inside embedded preview iframes & Samsung Browser (avoids blank nested iframe panels)
+        if (!preferHostedCheckout && data.access_code) {
           try {
+            let loaded = false;
+            const loadGuard = window.setTimeout(() => {
+              if (loaded) return;
+              setLaunchingPaystack(false);
+              setPaystackOpenedTab(true);
+            }, 4000);
             const popup = new PaystackPop();
             popup.resumeTransaction(data.access_code, {
               onLoad: () => {
+                loaded = true;
+                window.clearTimeout(loadGuard);
                 setLaunchingPaystack(false);
               },
               onSuccess: (trx) => {
+                loaded = true;
+                window.clearTimeout(loadGuard);
                 setLaunchingPaystack(false);
                 const finalRef = trx?.reference || liveRef;
                 setRefInput(finalRef);
                 void verifyReferenceWithServer(finalRef);
               },
               onCancel: () => {
+                loaded = true;
+                window.clearTimeout(loadGuard);
                 setLaunchingPaystack(false);
                 clearPendingPaystackAttempt();
                 vibrateWarning();
@@ -339,12 +428,14 @@ export function WhatsAppOrderModal({
                 setView('result');
               },
               onError: () => {
+                loaded = true;
+                window.clearTimeout(loadGuard);
                 setLaunchingPaystack(false);
                 const navResult = navigateToPaystackCheckout(authUrl);
                 if (navResult === 'new_tab') {
                   setPaystackOpenedTab(true);
                   pushToast(
-                    'Paystack opened in a new tab — confirm below once done.',
+                    'Paystack opened in a new tab — verify below once done.',
                     'info'
                   );
                 }
@@ -352,7 +443,7 @@ export function WhatsAppOrderModal({
             });
             return;
           } catch {
-            // Fall through to redirect / new tab if InlineJS fails to initialize
+            // Fall through to hosted checkout URL if InlineJS fails to initialize
           }
         }
 
@@ -361,7 +452,7 @@ export function WhatsAppOrderModal({
         if (navResult === 'new_tab') {
           setPaystackOpenedTab(true);
           pushToast(
-            'Paystack ready — complete payment in the new tab, then verify below.',
+            'Paystack opened in a new tab — after paying, tap Verify & Open WhatsApp.',
             'info'
           );
         }
@@ -398,7 +489,7 @@ export function WhatsAppOrderModal({
     await verifyReferenceWithServer(refToCheck);
   };
 
-  const handleConfirmPaid = () => {
+  const handleConfirmPaid = (redirectToWhatsApp = true) => {
     if (!order) return;
     clearPendingPaystackAttempt();
     vibrateOrderPlaced();
@@ -409,6 +500,9 @@ export function WhatsAppOrderModal({
     updateOrderPayment(order.order_id, 'Paid', cleanedRef, 'Paystack');
     setPaymentOutcome('success');
     setView('result');
+    if (redirectToWhatsApp) {
+      directToWhatsAppWithPaidOrder(cleanedRef, 'Paystack', 0);
+    }
   };
 
   const handlePaymentFailed = () => {
@@ -554,9 +648,8 @@ export function WhatsAppOrderModal({
                           Pay securely on Paystack&apos;s payment page
                         </p>
                         <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-relaxed">
-                          Choose <strong className="text-zinc-800 dark:text-zinc-200">Card</strong>,{' '}
-                          <strong className="text-zinc-800 dark:text-zinc-200">Bank Transfer</strong>, or{' '}
-                          <strong className="text-zinc-800 dark:text-zinc-200">USSD</strong> directly on Paystack. Your exact total ({formatNaira(order.total)}) is pre-filled and returns you here for receipt feedback.
+                          <strong className="text-zinc-800 dark:text-zinc-200">Step 1:</strong> Pay {formatNaira(order.total)} on Paystack (Card, Bank Transfer, or USSD).{' '}
+                          <strong className="text-zinc-800 dark:text-zinc-200">Step 2:</strong> You&apos;ll be directed straight to WhatsApp with your receipt — no Google login needed.
                         </p>
                         <div className="flex flex-wrap items-center gap-2 pt-0.5 text-[10px] font-medium text-zinc-600 dark:text-zinc-300">
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-100 dark:bg-zinc-900 border border-zinc-900/[0.06] dark:border-white/[0.08]">
@@ -591,6 +684,7 @@ export function WhatsAppOrderModal({
                           });
                           setRefInput(attemptReference);
                           setLaunchedPaystackUrl(paystackLinkUrl);
+                          setUsedPaystackLinkFlow(true);
                           if (isEmbeddedViewport()) {
                             setPaystackOpenedTab(true);
                           }
@@ -598,7 +692,7 @@ export function WhatsAppOrderModal({
                         className="w-full min-h-[48px] px-4 rounded-xl bg-[#0A2540] dark:bg-[#00C3F7] text-white dark:text-zinc-950 font-semibold text-sm hover:opacity-95 active:scale-[0.99] transition-all flex items-center justify-center gap-2 shadow-lg"
                       >
                         <Lock className="w-4 h-4" />
-                        <span>Proceed to Pay {formatNaira(order.total)} on Paystack</span>
+                        <span>Pay {formatNaira(order.total)} on Paystack</span>
                         <ExternalLink className="w-3.5 h-3.5" />
                       </a>
                     ) : (
@@ -617,18 +711,33 @@ export function WhatsAppOrderModal({
                           <span>
                             {launchingPaystack
                               ? 'Opening Paystack...'
-                              : `Proceed to Pay ${formatNaira(order.total)} on Paystack`}
+                              : `Pay ${formatNaira(order.total)} on Paystack`}
                           </span>
                         </button>
-                        <button
-                          type="button"
-                          disabled={launchingPaystack}
-                          onClick={() => void handleLaunchPaystack(true)}
-                          className="w-full py-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400 hover:text-amber-600 dark:hover:text-amber-400 inline-flex items-center justify-center gap-1 transition-colors"
-                        >
-                          <span>Prefer opening Paystack in a new browser tab?</span>
-                          <ExternalLink className="w-3 h-3" />
-                        </button>
+                        {paystackLinkUrl ? (
+                          <button
+                            type="button"
+                            disabled={launchingPaystack}
+                            onClick={() => {
+                              vibrateTap();
+                              launchConfiguredPaystackLink();
+                            }}
+                            className="w-full py-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400 hover:text-amber-600 dark:hover:text-amber-400 inline-flex items-center justify-center gap-1 transition-colors"
+                          >
+                            <span>Or pay via Paystack Payment Link</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={launchingPaystack}
+                            onClick={() => void handleLaunchPaystack(true)}
+                            className="w-full py-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400 hover:text-amber-600 dark:hover:text-amber-400 inline-flex items-center justify-center gap-1 transition-colors"
+                          >
+                            <span>Prefer opening Paystack in a new browser tab?</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </button>
+                        )}
                       </div>
                     )}
 
@@ -636,7 +745,7 @@ export function WhatsAppOrderModal({
                       <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/35 space-y-2">
                         <div className="flex items-center justify-between gap-2">
                           <p className="text-xs font-semibold text-zinc-950 dark:text-white">
-                            Completed payment on Paystack?
+                            Finished paying on Paystack?
                           </p>
                           {(launchedPaystackUrl || paystackLinkUrl) && (
                             <a
@@ -651,29 +760,32 @@ export function WhatsAppOrderModal({
                           )}
                         </div>
                         <div className="flex flex-wrap gap-2">
-                          {paystackApiConfigured ? (
+                          {paystackApiConfigured && !usedPaystackLinkFlow ? (
                             <button
                               type="button"
                               disabled={verifyingPaystack}
                               onClick={() => void handleVerifyPaystackNow()}
-                              className="flex-1 min-h-[38px] px-3 rounded-lg bg-amber-500 text-zinc-950 text-xs font-semibold hover:bg-amber-400 disabled:opacity-60 flex items-center justify-center gap-1.5"
+                              className="flex-1 min-h-[38px] px-3 rounded-lg bg-emerald-500 text-zinc-950 text-xs font-semibold hover:bg-emerald-400 disabled:opacity-60 flex items-center justify-center gap-1.5"
                             >
-                              {verifyingPaystack && (
+                              {verifyingPaystack ? (
                                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <MessageCircle className="w-3.5 h-3.5" />
                               )}
                               <span>
                                 {verifyingPaystack
                                   ? 'Verifying...'
-                                  : 'Verify Paystack Payment'}
+                                  : 'Verify & Open WhatsApp'}
                               </span>
                             </button>
                           ) : (
                             <button
                               type="button"
-                              onClick={handleConfirmPaid}
-                              className="flex-1 min-h-[38px] px-3 rounded-lg bg-emerald-500 text-zinc-950 text-xs font-semibold hover:bg-emerald-400"
+                              onClick={() => handleConfirmPaid(true)}
+                              className="flex-1 min-h-[38px] px-3 rounded-lg bg-emerald-500 text-zinc-950 text-xs font-semibold hover:bg-emerald-400 flex items-center justify-center gap-1.5"
                             >
-                              Done — Show Payment Feedback
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              <span>I&apos;ve Paid — Confirm on WhatsApp</span>
                             </button>
                           )}
                           <button
@@ -769,10 +881,10 @@ export function WhatsAppOrderModal({
                       <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
-                          onClick={handleConfirmPaid}
+                          onClick={() => handleConfirmPaid(true)}
                           className="min-h-[38px] px-3 rounded-lg bg-emerald-500 text-zinc-950 text-xs font-semibold hover:bg-emerald-400"
                         >
-                          Confirm Paid
+                          Paid → WhatsApp
                         </button>
                         <a
                           href={waUrl}
@@ -782,7 +894,7 @@ export function WhatsAppOrderModal({
                           className="min-h-[38px] px-3 rounded-lg border border-emerald-500/40 text-emerald-600 dark:text-emerald-400 text-xs font-semibold hover:bg-emerald-500/10 flex items-center justify-center gap-1.5"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
-                          <span>WhatsApp</span>
+                          <span>WhatsApp Order</span>
                         </a>
                       </div>
                     </div>
@@ -965,25 +1077,40 @@ export function WhatsAppOrderModal({
                   )}
                 </div>
 
-                {/* WhatsApp Follow-Up Recommendation */}
-                <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="text-xs font-semibold text-zinc-950 dark:text-white">
-                      Recommended: Follow up on WhatsApp
-                    </p>
-                    <p className="text-[11px] text-zinc-600 dark:text-zinc-300 mt-0.5">
-                      Optional — tap to chat or share receipt with kitchen.
-                    </p>
+                {/* Primary WhatsApp Payment Confirmation */}
+                <div className="p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-zinc-950 dark:text-white flex items-center gap-1.5">
+                        <MessageCircle className="w-4 h-4 text-emerald-500 shrink-0" />
+                        <span>
+                          {isPaid
+                            ? waAutoOpening
+                              ? 'Opening WhatsApp to Confirm Order...'
+                              : 'Send Payment Receipt on WhatsApp'
+                            : 'Need Help or Pay via WhatsApp?'}
+                        </span>
+                      </p>
+                      <p className="text-[11px] text-zinc-600 dark:text-zinc-300 mt-0.5 leading-snug">
+                        {isPaid
+                          ? 'Your order # and Paystack payment reference are pre-filled — tap below if WhatsApp did not open automatically.'
+                          : 'Retry Paystack above or message our kitchen directly on WhatsApp.'}
+                      </p>
+                    </div>
                   </div>
                   <a
                     href={waUrl}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={() => vibrateTap()}
-                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 rounded-lg bg-emerald-500 text-zinc-950 text-xs font-semibold whitespace-nowrap shrink-0 hover:bg-emerald-400 transition-colors"
+                    className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-500 text-zinc-950 text-xs font-bold hover:bg-emerald-400 active:scale-[0.98] transition-all flex items-center justify-center gap-2 shadow-sm"
                   >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    <span>WhatsApp</span>
+                    <MessageCircle className="w-4 h-4" />
+                    <span>
+                      {isPaid
+                        ? `Confirm Order #${order.order_id} on WhatsApp`
+                        : `Send Order #${order.order_id} on WhatsApp`}
+                    </span>
                   </a>
                 </div>
 

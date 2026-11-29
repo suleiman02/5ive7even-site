@@ -100,6 +100,7 @@ interface StoreContextValue {
   placeOrder: (input: {
     customer_name: string;
     phone: string;
+    userEmail?: string;
     address: string;
     notes: string;
     health_notes?: string;
@@ -262,6 +263,9 @@ function loadPersistedState(): PersistedData {
       });
 
       const mergedSettings = {...SEED_SETTINGS, ...(parsed.settings ?? {})};
+      if (!mergedSettings.paystack_link?.trim()) {
+        mergedSettings.paystack_link = SEED_SETTINGS.paystack_link;
+      }
       if (mergedSettings.tagline === 'Hot, fresh and signature') {
         mergedSettings.tagline = SEED_SETTINGS.tagline;
       }
@@ -916,9 +920,34 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
     setAppliedPromo(null);
   }, []);
 
+  const isSafeExternalHttpsUrl = (rawUrl: string): boolean => {
+    try {
+      const u = new URL(rawUrl.trim());
+      if (u.protocol !== 'https:') return false;
+      const host = u.hostname.toLowerCase();
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '0.0.0.0' ||
+        host === '::1' ||
+        host.startsWith('10.') ||
+        host.startsWith('192.168.') ||
+        host.startsWith('169.254.') ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+      ) {
+        return false;
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const postToAppsScript = useCallback(
     async (action: string, payload: Record<string, unknown>) => {
-      if (!settings.apps_script_url) return;
+      if (!settings.apps_script_url || !isSafeExternalHttpsUrl(settings.apps_script_url)) {
+        return;
+      }
       try {
         await fetch(settings.apps_script_url, {
           method: 'POST',
@@ -937,6 +966,7 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
     (input: {
       customer_name: string;
       phone: string;
+      userEmail?: string;
       address: string;
       notes: string;
       health_notes?: string;
@@ -997,10 +1027,11 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
 
       const nowStr = formatOrderTimestamp();
       const cleanHealthNotes = (input.health_notes ?? '').trim();
+      const cleanInputEmail = input.userEmail?.trim();
       const newOrder: OrderRecord = {
         order_id: orderId,
         userId: user?.uid,
-        userEmail: user?.email ?? undefined,
+        userEmail: user?.email ?? (cleanInputEmail || undefined),
         date_time: nowStr,
         customer_name: input.customer_name.trim(),
         phone: cleanPhone,
@@ -1410,6 +1441,10 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
         pushToast('Paste your deployed Apps Script Web App URL first', 'error');
         return false;
       }
+      if (!isSafeExternalHttpsUrl(targetUrl)) {
+        pushToast('Apps Script URL must be a valid public https:// URL', 'error');
+        return false;
+      }
       setIsSyncing(true);
       try {
         const res = await fetch(targetUrl);
@@ -1603,30 +1638,59 @@ export function StoreProvider({children}: {children: React.ReactNode}) {
   const importStoreBackup = useCallback(
     (jsonText: string): boolean => {
       try {
-        const parsed = JSON.parse(jsonText) as Partial<PersistedData>;
-        if (!parsed || typeof parsed !== 'object') {
+        if (jsonText.length > 2_000_000) {
+          throw new Error('Backup file is too large');
+        }
+        const parsed = JSON.parse(jsonText, (key, value) =>
+          key === '__proto__' || key === 'constructor' || key === 'prototype'
+            ? undefined
+            : value
+        ) as Partial<PersistedData>;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           throw new Error('Invalid backup format');
         }
         if (Array.isArray(parsed.menu) && parsed.menu.length > 0) {
           setMenu(
-            parsed.menu.map((m) => {
-              if (m.nutrition) return m;
+            parsed.menu.slice(0, 100).map((m) => {
               const seedMatch = SEED_MENU.find((s) => s.id === m.id);
-              return seedMatch?.nutrition ? {...m, nutrition: seedMatch.nutrition} : m;
+              const safeImg =
+                typeof m.image_url === 'string' &&
+                !/^(javascript|vbscript):/i.test(m.image_url.trim())
+                  ? m.image_url
+                  : seedMatch?.image_url ?? '';
+              const nextItem = {...m, image_url: safeImg};
+              if (nextItem.nutrition) return nextItem;
+              return seedMatch?.nutrition
+                ? {...nextItem, nutrition: seedMatch.nutrition}
+                : nextItem;
             })
           );
         }
         if (Array.isArray(parsed.options) && parsed.options.length > 0)
-          setOptions(parsed.options);
+          setOptions(parsed.options.slice(0, 100));
         if (Array.isArray(parsed.deliveryZones) && parsed.deliveryZones.length > 0)
-          setDeliveryZones(parsed.deliveryZones);
-        if (parsed.settings && typeof parsed.settings === 'object')
-          setSettings({...SEED_SETTINGS, ...parsed.settings});
-        if (Array.isArray(parsed.orders)) setLocalOrders(parsed.orders);
-        if (Array.isArray(parsed.customers)) setCustomers(parsed.customers);
-        if (Array.isArray(parsed.reviews)) setReviews(parsed.reviews);
-        if (Array.isArray(parsed.promotions)) setPromotions(parsed.promotions);
-        if (Array.isArray(parsed.expenses)) setExpenses(parsed.expenses);
+          setDeliveryZones(parsed.deliveryZones.slice(0, 20));
+        if (parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)) {
+          const safeSettings = {...SEED_SETTINGS, ...parsed.settings};
+          if (
+            safeSettings.paystack_link &&
+            !/^https:\/\//i.test(safeSettings.paystack_link.trim())
+          ) {
+            safeSettings.paystack_link = '';
+          }
+          if (
+            safeSettings.apps_script_url &&
+            !isSafeExternalHttpsUrl(safeSettings.apps_script_url)
+          ) {
+            safeSettings.apps_script_url = '';
+          }
+          setSettings(safeSettings);
+        }
+        if (Array.isArray(parsed.orders)) setLocalOrders(parsed.orders.slice(0, 500));
+        if (Array.isArray(parsed.customers)) setCustomers(parsed.customers.slice(0, 1000));
+        if (Array.isArray(parsed.reviews)) setReviews(parsed.reviews.slice(0, 500));
+        if (Array.isArray(parsed.promotions)) setPromotions(parsed.promotions.slice(0, 100));
+        if (Array.isArray(parsed.expenses)) setExpenses(parsed.expenses.slice(0, 500));
         pushToast('Store backup restored successfully', 'success');
         return true;
       } catch {

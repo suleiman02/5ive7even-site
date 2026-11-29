@@ -22,8 +22,14 @@ interface LoginLandingPageProps {
 }
 
 export function LoginLandingPage({onContinueAsGuest}: LoginLandingPageProps) {
-  const {authBusy, authError, authPopupBlocked, signInWithGoogle, clearAuthError} =
-    useAuth();
+  const {
+    authBusy,
+    authError,
+    authPopupBlocked,
+    authDomainUnauthorized,
+    signInWithGoogle,
+    clearAuthError,
+  } = useAuth();
   const {settings, theme, toggleTheme} = useStore();
 
   const isEmbedded =
@@ -115,7 +121,8 @@ export function LoginLandingPage({onContinueAsGuest}: LoginLandingPageProps) {
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
                     <span className="leading-relaxed">{authError}</span>
                   </div>
-                  {(authPopupBlocked || isEmbedded) &&
+                  {!authDomainUnauthorized &&
+                    (authPopupBlocked || isEmbedded) &&
                     typeof window !== 'undefined' && (
                       <a
                         href={window.location.href}
@@ -159,7 +166,7 @@ export function LoginLandingPage({onContinueAsGuest}: LoginLandingPageProps) {
                   }}
                   className="w-full min-h-[44px] px-4 rounded-xl border border-zinc-900/15 dark:border-white/15 text-xs font-semibold text-zinc-700 dark:text-zinc-200 hover:border-amber-500/50 hover:text-zinc-950 dark:hover:text-white transition-colors flex items-center justify-center gap-1.5"
                 >
-                  <span>Browse Menu as Guest</span>
+                  <span>Order Directly as Guest (No Sign-In)</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>

@@ -162,6 +162,7 @@ function AppShell() {
     'success' | 'failed' | undefined
   >(undefined);
   const [paymentFeedbackMsg, setPaymentFeedbackMsg] = useState('');
+  const [paymentRedirectToWa, setPaymentRedirectToWa] = useState(false);
   const [adminAuthOpen, setAdminAuthOpen] = useState(false);
   const [controlHubOpen, setControlHubOpen] = useState(false);
   const [tutorialOpen, setTutorialOpen] = useState(false);
@@ -188,45 +189,13 @@ function AppShell() {
   }, []);
   const [adminToken, setAdminToken] = useState<string | null>(() => {
     try {
-      const raw = localStorage.getItem('5ive7even_admin_session');
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as {
-        token?: string;
-        expiresAt?: number;
-      };
-      if (
-        typeof parsed.token === 'string' &&
-        typeof parsed.expiresAt === 'number' &&
-        parsed.expiresAt > Date.now()
-      ) {
-        return parsed.token;
-      }
       localStorage.removeItem('5ive7even_admin_session');
     } catch {
       // ignore storage errors
     }
     return null;
   });
-  const [adminUsername, setAdminUsername] = useState<string | null>(() => {
-    try {
-      const raw = localStorage.getItem('5ive7even_admin_session');
-      if (!raw) return null;
-      const parsed = JSON.parse(raw) as {
-        username?: string;
-        expiresAt?: number;
-      };
-      if (
-        typeof parsed.username === 'string' &&
-        typeof parsed.expiresAt === 'number' &&
-        parsed.expiresAt > Date.now()
-      ) {
-        return parsed.username;
-      }
-    } catch {
-      // ignore storage errors
-    }
-    return null;
-  });
+  const [adminUsername, setAdminUsername] = useState<string | null>(null);
   const [isScrolled, setIsScrolled] = useState(false);
   const [whatsappBubbleOpen, setWhatsappBubbleOpen] = useState(false);
   const whatsappOpenScrollYRef = useRef(0);
@@ -472,6 +441,7 @@ function AppShell() {
               setPaymentModalView('result');
               setPaymentModalOutcome('success');
               setPaymentFeedbackMsg(msg);
+              setPaymentRedirectToWa(true);
               setConfirmedOrder(updatedOrder);
               broadcastOutcome('success', msg, updatedOrder);
               return;
@@ -482,6 +452,7 @@ function AppShell() {
             setPaymentModalView('result');
             setPaymentModalOutcome('failed');
             setPaymentFeedbackMsg(failMsg);
+            setPaymentRedirectToWa(false);
             setConfirmedOrder(targetOrder);
             broadcastOutcome('failed', failMsg, targetOrder);
             return;
@@ -509,12 +480,14 @@ function AppShell() {
         setPaymentModalView('result');
         setPaymentModalOutcome('success');
         setPaymentFeedbackMsg(msg);
+        setPaymentRedirectToWa(true);
         setConfirmedOrder(updatedOrder);
         broadcastOutcome('success', msg, updatedOrder);
       } else {
         setPaymentModalView('payment');
         setPaymentModalOutcome(undefined);
         setPaymentFeedbackMsg('');
+        setPaymentRedirectToWa(false);
         setConfirmedOrder(targetOrder);
       }
     };
@@ -624,18 +597,6 @@ function AppShell() {
   const saveAdminSession = useCallback((token: string, username: string) => {
     setAdminToken(token);
     setAdminUsername(username);
-    try {
-      localStorage.setItem(
-        '5ive7even_admin_session',
-        JSON.stringify({
-          token,
-          username,
-          expiresAt: Date.now() + 24 * 60 * 60 * 1000,
-        })
-      );
-    } catch {
-      // ignore storage errors
-    }
   }, []);
 
   const openAdminPortal = useCallback(async () => {
@@ -916,12 +877,14 @@ function AppShell() {
             initialView={paymentModalView}
             initialOutcome={paymentModalOutcome}
             feedbackMessage={paymentFeedbackMsg}
+            autoRedirectWhatsApp={paymentRedirectToWa}
             paystackApiConfigured={paystackApiConfigured}
             onClose={() => {
               setConfirmedOrder(null);
               setPaymentModalView(undefined);
               setPaymentModalOutcome(undefined);
               setPaymentFeedbackMsg('');
+              setPaymentRedirectToWa(false);
             }}
             onTrackOrder={() => navigateToSection('track')}
           />

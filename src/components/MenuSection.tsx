@@ -393,7 +393,6 @@ export function MenuSection({
 
         {/* Product Grid (shimmer skeleton screen loaders while fetching/filtering + per-image skeleton overlay) */}
         <div
-          data-tutorial="menu-cart"
           aria-busy={showMenuGridSkeleton}
           aria-label={showMenuGridSkeleton ? 'Loading menu items' : 'Menu items'}
           className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6"
@@ -531,6 +530,7 @@ export function MenuSection({
 
                     <button
                       type="button"
+                      data-tutorial={idx === 0 ? 'menu-cart' : undefined}
                       onClick={(e) => {
                         e.stopPropagation();
                         if (item.category === 'Drinks' && item.options.length === 0) {

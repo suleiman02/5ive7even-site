@@ -79,3 +79,13 @@
     scroll-behavior: auto !important;
   }
 }
+
+iframe[src*="paystack"],
+iframe[name*="paystack"],
+iframe[id*="paystack"],
+div[id*="paystack"] iframe,
+div[class*="paystack"] iframe {
+  color-scheme: light !important;
+  background-color: #ffffff !important;
+  filter: none !important;
+}

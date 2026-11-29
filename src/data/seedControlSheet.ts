@@ -207,7 +207,7 @@ export const SEED_SETTINGS: SiteSettings = {
   opening_hours: 'Mon – Sun · 8:00 AM – 8:00 PM',
   announcement_banner:
     'Fresh batches frying now · Order on site or confirm fast on WhatsApp',
-  paystack_link: '',
+  paystack_link: 'https://paystack.shop/pay/4p83s09t4h',
   target_delivery_minutes: '25 to 40',
   sheet_version: '1.0',
   apps_script_url: '',

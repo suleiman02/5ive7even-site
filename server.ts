@@ -17,6 +17,10 @@ const RATE_WINDOW_MS = 5 * 60 * 1000;
 const MAX_AUTH_ATTEMPTS = 12;
 const CHAT_WINDOW_MS = 60 * 1000;
 const MAX_CHAT_REQUESTS = 25;
+const PAYSTACK_WINDOW_MS = 60 * 1000;
+const MAX_PAYSTACK_REQUESTS = 15;
+const MAX_RATE_ENTRIES = 5000;
+const MAX_TRACKED_PAYSTACK_REFS = 2000;
 
 interface ClaimedAdmin {
   username: string;
@@ -84,6 +88,11 @@ const activeSessions = new Map<string, AdminSession>(
 );
 const authAttempts = new Map<string, RateEntry>();
 const chatAttempts = new Map<string, RateEntry>();
+const paystackAttempts = new Map<string, RateEntry>();
+const initializedPaystackRefs = new Map<
+  string,
+  {orderId: string; expectedAmountNaira: number; createdAt: number}
+>();
 
 function saveAdminState(): void {
   try {
@@ -155,8 +164,21 @@ function issueSessionToken(username: string): string {
   return token;
 }
 
+function pruneExpiredEntries(map: Map<string, RateEntry>, now: number): void {
+  if (map.size < MAX_RATE_ENTRIES) return;
+  for (const [k, v] of map.entries()) {
+    if (now > v.resetAt) map.delete(k);
+  }
+  while (map.size >= MAX_RATE_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (!oldestKey) break;
+    map.delete(oldestKey);
+  }
+}
+
 function checkRateLimit(clientKey: string): boolean {
   const now = Date.now();
+  pruneExpiredEntries(authAttempts, now);
   const entry = authAttempts.get(clientKey);
   if (!entry || now > entry.resetAt) {
     authAttempts.set(clientKey, {count: 1, resetAt: now + RATE_WINDOW_MS});
@@ -171,12 +193,28 @@ function checkRateLimit(clientKey: string): boolean {
 
 function checkChatRateLimit(clientKey: string): boolean {
   const now = Date.now();
+  pruneExpiredEntries(chatAttempts, now);
   const entry = chatAttempts.get(clientKey);
   if (!entry || now > entry.resetAt) {
     chatAttempts.set(clientKey, {count: 1, resetAt: now + CHAT_WINDOW_MS});
     return true;
   }
   if (entry.count >= MAX_CHAT_REQUESTS) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+function checkPaystackRateLimit(clientKey: string): boolean {
+  const now = Date.now();
+  pruneExpiredEntries(paystackAttempts, now);
+  const entry = paystackAttempts.get(clientKey);
+  if (!entry || now > entry.resetAt) {
+    paystackAttempts.set(clientKey, {count: 1, resetAt: now + PAYSTACK_WINDOW_MS});
+    return true;
+  }
+  if (entry.count >= MAX_PAYSTACK_REQUESTS) {
     return false;
   }
   entry.count += 1;
@@ -296,6 +334,8 @@ function resolveSafeAppOrigin(req: Request, clientOrigin?: string): string {
       const host = parsed.hostname.toLowerCase();
       if (
         (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+        !parsed.username &&
+        !parsed.password &&
         !host.endsWith('paystack.com') &&
         !host.endsWith('paystack.shop')
       ) {
@@ -361,7 +401,25 @@ function buildStoreContextSummary(raw: unknown): string {
 
 async function startServer() {
   const app = express();
+  app.disable('x-powered-by');
   app.set('trust proxy', 1);
+  app.use((req: Request, res: Response, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader(
+      'Permissions-Policy',
+      'camera=(), microphone=(), payment=(self "https://js.paystack.co" "https://checkout.paystack.com")'
+    );
+    res.setHeader('Cross-Origin-Opener-Policy', 'same-origin-allow-popups');
+    if (req.secure || req.headers['x-forwarded-proto'] === 'https') {
+      res.setHeader(
+        'Strict-Transport-Security',
+        'max-age=31536000; includeSubDomains'
+      );
+    }
+    next();
+  });
   app.use(express.json({limit: '64kb'}));
 
   app.get('/api/admin/status', (req: Request, res: Response) => {
@@ -378,6 +436,14 @@ async function startServer() {
   });
 
   app.post('/api/admin/claim', (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkRateLimit(clientIp)) {
+      res.status(429).json({
+        error: 'Too many setup attempts. Please wait a few minutes and try again.',
+      });
+      return;
+    }
+
     const envCreds = getEnvAdminCredentials();
     if (envCreds || claimedAdmin) {
       res.status(409).json({
@@ -508,7 +574,7 @@ async function startServer() {
     }
 
     const clientIp = req.ip || 'unknown';
-    if (!checkChatRateLimit(clientIp)) {
+    if (!checkPaystackRateLimit(clientIp)) {
       res.status(429).json({
         error: 'Too many payment requests right now. Please wait a moment and try again.',
       });
@@ -524,8 +590,8 @@ async function startServer() {
     }
 
     const total = Number(req.body?.total);
-    if (!Number.isFinite(total) || total <= 0 || total > 5_000_000) {
-      res.status(400).json({error: 'Order total must be greater than zero.'});
+    if (!Number.isFinite(total) || total < 100 || total > 5_000_000) {
+      res.status(400).json({error: 'Order total must be at least ₦100.'});
       return;
     }
 
@@ -655,11 +721,22 @@ async function startServer() {
         return;
       }
 
+      const finalRef = payload.data.reference || reference;
+      if (initializedPaystackRefs.size >= MAX_TRACKED_PAYSTACK_REFS) {
+        const oldest = initializedPaystackRefs.keys().next().value;
+        if (oldest) initializedPaystackRefs.delete(oldest);
+      }
+      initializedPaystackRefs.set(finalRef, {
+        orderId,
+        expectedAmountNaira: Math.round(total),
+        createdAt: Date.now(),
+      });
+
       res.json({
         ok: true,
         authorization_url: payload.data.authorization_url,
         access_code: payload.data.access_code || '',
-        reference: payload.data.reference || reference,
+        reference: finalRef,
       });
     } catch {
       res.status(502).json({
@@ -669,6 +746,15 @@ async function startServer() {
   });
 
   app.get('/api/paystack/verify', async (req: Request, res: Response) => {
+    const clientIp = req.ip || 'unknown';
+    if (!checkPaystackRateLimit(clientIp)) {
+      res.status(429).json({
+        verified: false,
+        error: 'Too many verification checks. Please wait a moment and try again.',
+      });
+      return;
+    }
+
     const secretKey = getPaystackSecretKey();
     if (!secretKey) {
       res.status(503).json({
@@ -730,16 +816,22 @@ async function startServer() {
       }
 
       const d = payload.data;
+      const paidNaira = Math.round((Number(d.amount) || 0) / 100);
+      const tracked = initializedPaystackRefs.get(d.reference || reference);
+      const amountMatched = !tracked || paidNaira >= tracked.expectedAmountNaira;
+      const verified = d.status === 'success' && amountMatched;
       res.json({
         ok: true,
-        verified: d.status === 'success',
-        status: d.status || 'unknown',
+        verified,
+        status: amountMatched ? d.status || 'unknown' : 'amount_mismatch',
         reference: d.reference || reference,
-        amountNaira: Math.round((Number(d.amount) || 0) / 100),
+        amountNaira: paidNaira,
         channel: d.channel || 'card',
-        gatewayResponse: d.gateway_response || '',
+        gatewayResponse: amountMatched
+          ? d.gateway_response || ''
+          : `Paid amount (₦${paidNaira.toLocaleString()}) is below expected order total (₦${tracked?.expectedAmountNaira.toLocaleString()}).`,
         paidAt: d.paid_at || '',
-        orderId: String(d.metadata?.order_id || ''),
+        orderId: String(d.metadata?.order_id || tracked?.orderId || ''),
       });
     } catch {
       res.status(502).json({

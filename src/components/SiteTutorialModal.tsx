@@ -1,4 +1,4 @@
-import {useCallback, useEffect, useState} from 'react';
+import {useCallback, useEffect, useRef, useState} from 'react';
 import {AnimatePresence, motion} from 'motion/react';
 import {
   ArrowLeft,
@@ -6,7 +6,6 @@ import {
   Compass,
   MessageCircle,
   ShoppingBag,
-  Sparkles,
   Tag,
   X,
 } from 'lucide-react';
@@ -25,9 +24,9 @@ interface TutorialFeature {
   id: 'cart' | 'discount' | 'track' | 'whatsapp';
   shortLabel: string;
   title: string;
-  whatItDoes: string;
-  howToUse: string;
+  hint: string;
   selector: string;
+  fallbackSelector?: string;
   fallbackSection: string;
   actionLabel: string;
   actionType: 'navigate' | 'open_cart' | 'whatsapp';
@@ -37,53 +36,42 @@ const TUTORIAL_FEATURES: TutorialFeature[] = [
   {
     id: 'cart',
     shortLabel: 'Add to Cart',
-    title: 'How to Add to Cart',
-    whatItDoes:
-      'Menu cards let you customize a combo or grab chilled drinks for your bag.',
-    howToUse:
-      'Tap any combo card, pick your base (fries or sweet yam), select a signature dip, tick the allergy box, and tap "Add & Open Bag".',
+    title: 'Add Combos to Bag',
+    hint: 'Tap Order on any dish to pick fries or yam, dip & drink.',
     selector: '[data-tutorial="menu-cart"]',
     fallbackSection: 'menu',
-    actionLabel: 'Go to Menu',
+    actionLabel: 'Open Menu',
     actionType: 'navigate',
   },
   {
     id: 'discount',
-    shortLabel: 'Add Discount',
-    title: 'How to Add a Discount',
-    whatItDoes:
-      'Limited-time promo codes and 7-Order Loyalty rewards take money off your order.',
-    howToUse:
-      'Tap "Apply" on an active offer banner here, or open your Bag and enter your discount code into the "Discount code" box before checkout.',
+    shortLabel: 'Discounts',
+    title: 'Apply Offers & Codes',
+    hint: 'Tap Apply here or enter a promo code inside your Bag.',
     selector: '[data-tutorial="discount-promo"]',
+    fallbackSelector: '[data-tutorial="header-bag"]',
     fallbackSection: 'menu',
-    actionLabel: 'Open Bag & Discount',
+    actionLabel: 'Open Bag',
     actionType: 'open_cart',
   },
   {
     id: 'track',
-    shortLabel: 'Track Order',
-    title: 'How to Track Your Order',
-    whatItDoes:
-      'Shows live kitchen stages (New, Confirmed, Cooking, Out for delivery) and prep countdown.',
-    howToUse:
-      'Go to Track (or Orders on mobile), search by your Order ID (#57-...) or phone number, or tap "Reorder" anytime.',
+    shortLabel: 'Track',
+    title: 'Track Live Orders',
+    hint: 'Enter your Order ID (#57-...) or phone to watch prep stages.',
     selector: '[data-tutorial="track-order"]',
     fallbackSection: 'track',
-    actionLabel: 'View Live Tracker',
+    actionLabel: 'Go to Track',
     actionType: 'navigate',
   },
   {
     id: 'whatsapp',
     shortLabel: 'WhatsApp',
-    title: 'How to Order on WhatsApp',
-    whatItDoes:
-      'Opens a pre-filled WhatsApp chat directly with the 5ive7even kitchen team.',
-    howToUse:
-      'Tap "WhatsApp Order" on the home screen (or the green WhatsApp icon while scrolling), or tap "Send Receipt on WhatsApp" after paying.',
+    title: 'Confirm on WhatsApp',
+    hint: 'Pay via Paystack first, or tap here to chat directly anytime.',
     selector: '[data-tutorial="whatsapp-order"]',
     fallbackSection: 'home',
-    actionLabel: 'Open WhatsApp Chat',
+    actionLabel: 'Chat Now',
     actionType: 'whatsapp',
   },
 ];
@@ -93,6 +81,14 @@ interface SpotlightRect {
   left: number;
   width: number;
   height: number;
+}
+
+interface FloatingPosition {
+  top: number;
+  left: number;
+  width: number;
+  arrowSide: 'top' | 'bottom' | 'none';
+  arrowLeft: number;
 }
 
 function getFeatureIcon(id: TutorialFeature['id']) {
@@ -117,38 +113,107 @@ export function SiteTutorialModal({
   const {settings} = useStore();
   const [stepIdx, setStepIdx] = useState(0);
   const [rect, setRect] = useState<SpotlightRect | null>(null);
-  const [cardAtTop, setCardAtTop] = useState(false);
+  const [floatPos, setFloatPos] = useState<FloatingPosition>(() => ({
+    top: 80,
+    left: 16,
+    width: 272,
+    arrowSide: 'none',
+    arrowLeft: 136,
+  }));
+  const cardRef = useRef<HTMLDivElement | null>(null);
 
   const current = TUTORIAL_FEATURES[stepIdx];
   const Icon = getFeatureIcon(current.id);
 
+  const findActiveElement = useCallback((): Element | null => {
+    const primary = document.querySelector(current.selector);
+    if (primary) {
+      const r = primary.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0) return primary;
+    }
+    if (current.fallbackSelector) {
+      const fallback = document.querySelector(current.fallbackSelector);
+      if (fallback) {
+        const r = fallback.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) return fallback;
+      }
+    }
+    return null;
+  }, [current.selector, current.fallbackSelector]);
+
   const measureTarget = useCallback(() => {
-    const el = document.querySelector(current.selector);
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const cardW = Math.min(280, vw - 24);
+    const measuredH = cardRef.current?.offsetHeight || 168;
+    const cardH = Math.min(measuredH, vh - 24);
+
+    const el = findActiveElement();
     if (!el) {
       setRect(null);
-      setCardAtTop(false);
+      setFloatPos({
+        top: Math.max(16, Math.round((vh - cardH) / 2)),
+        left: Math.max(12, Math.round((vw - cardW) / 2)),
+        width: cardW,
+        arrowSide: 'none',
+        arrowLeft: Math.round(cardW / 2),
+      });
       return;
     }
+
     const r = el.getBoundingClientRect();
-    if (r.width === 0 || r.height === 0) {
-      setRect(null);
-      setCardAtTop(false);
-      return;
-    }
-    const pad = 8;
+    const pad = 6;
     const clampedTop = Math.max(8, r.top - pad);
     const clampedLeft = Math.max(8, r.left - pad);
-    const maxW = Math.max(40, window.innerWidth - clampedLeft - 8);
-    const maxH = Math.max(40, window.innerHeight - clampedTop - 8);
-    setRect({
+    const maxW = Math.max(36, vw - clampedLeft - 8);
+    const maxH = Math.max(36, vh - clampedTop - 8);
+    const spot: SpotlightRect = {
       top: clampedTop,
       left: clampedLeft,
       width: Math.min(r.width + pad * 2, maxW),
       height: Math.min(r.height + pad * 2, maxH),
+    };
+    setRect(spot);
+
+    const targetCenterX = spot.left + spot.width / 2;
+    const desiredLeft = Math.round(targetCenterX - cardW / 2);
+    const clampedCardLeft = Math.max(12, Math.min(vw - cardW - 12, desiredLeft));
+    const arrowLeft = Math.max(
+      20,
+      Math.min(cardW - 20, Math.round(targetCenterX - clampedCardLeft))
+    );
+
+    const gap = 12;
+    const roomBelow = vh - (spot.top + spot.height) - gap;
+    const roomAbove = spot.top - gap;
+
+    let top = 16;
+    let arrowSide: FloatingPosition['arrowSide'] = 'none';
+
+    if (roomBelow >= cardH) {
+      top = Math.round(spot.top + spot.height + gap);
+      arrowSide = 'top';
+    } else if (roomAbove >= cardH) {
+      top = Math.round(spot.top - cardH - gap);
+      arrowSide = 'bottom';
+    } else if (spot.top > vh * 0.45) {
+      top = Math.max(12, Math.round(spot.top - cardH - 8));
+      arrowSide = 'bottom';
+    } else {
+      top = Math.min(vh - cardH - 12, Math.round(spot.top + spot.height + 8));
+      arrowSide = 'top';
+    }
+
+    top = Math.max(12, Math.min(vh - cardH - 12, top));
+
+    setFloatPos({
+      top,
+      left: clampedCardLeft,
+      width: cardW,
+      arrowSide,
+      arrowLeft,
     });
-    // Keep the tutorial card opposite the highlighted element so it stays clearly visible
-    setCardAtTop(r.top > window.innerHeight * 0.46);
-  }, [current.selector]);
+  }, [findActiveElement]);
 
   useEffect(() => {
     if (!open) return;
@@ -158,15 +223,13 @@ export function SiteTutorialModal({
   useEffect(() => {
     if (!open) return;
 
-    const el =
-      document.querySelector(current.selector) ||
-      document.getElementById(current.fallbackSection);
+    const el = findActiveElement() || document.getElementById(current.fallbackSection);
     if (el) {
       el.scrollIntoView({behavior: 'smooth', block: 'center'});
     }
 
     measureTarget();
-    const timers = [120, 280, 520, 760].map((ms) =>
+    const timers = [80, 220, 420, 650].map((ms) =>
       window.setTimeout(measureTarget, ms)
     );
 
@@ -179,7 +242,7 @@ export function SiteTutorialModal({
       window.removeEventListener('scroll', onUpdate);
       window.removeEventListener('resize', onUpdate);
     };
-  }, [open, stepIdx, current.selector, current.fallbackSection, measureTarget]);
+  }, [open, stepIdx, current.fallbackSection, findActiveElement, measureTarget]);
 
   useEffect(() => {
     if (!open) return;
@@ -220,10 +283,10 @@ export function SiteTutorialModal({
             initial={{opacity: 0}}
             animate={{opacity: 1}}
             exit={{opacity: 0}}
-            transition={{duration: 0.18}}
+            transition={{duration: 0.16}}
             onClick={onClose}
             className={`absolute inset-0 ${
-              rect ? 'bg-transparent' : 'bg-black/65 backdrop-blur-[2px]'
+              rect ? 'bg-transparent' : 'bg-black/60 backdrop-blur-[2px]'
             }`}
           />
 
@@ -238,37 +301,59 @@ export function SiteTutorialModal({
                 width: rect.width,
                 height: rect.height,
               }}
-              transition={{duration: 0.24, ease: [0.16, 1, 0.3, 1]}}
-              className="fixed pointer-events-none rounded-2xl border-2 border-amber-400 shadow-[0_0_0_9999px_rgba(9,9,11,0.68),0_0_24px_rgba(245,158,11,0.45)]"
+              transition={{type: 'spring', stiffness: 320, damping: 30}}
+              className="fixed pointer-events-none rounded-xl border-2 border-amber-400 shadow-[0_0_0_9999px_rgba(9,9,11,0.62),0_0_20px_rgba(245,158,11,0.5)]"
             />
           )}
 
-          {/* Compact Spotlight Instruction Pop-Up Card */}
+          {/* Mini Floaty Moving Coachmark */}
           <motion.div
-            initial={{opacity: 0, y: 14, scale: 0.98}}
-            animate={{opacity: 1, y: 0, scale: 1}}
-            exit={{opacity: 0, y: 12, scale: 0.98}}
-            transition={{duration: 0.2, ease: [0.16, 1, 0.3, 1]}}
-            className={`fixed z-10 left-3 right-3 sm:left-auto sm:right-6 sm:w-[420px] max-h-[82dvh] overflow-y-auto rounded-2xl bg-[#FAF9F7] dark:bg-[#141418] border border-zinc-900/15 dark:border-white/15 shadow-2xl p-4 sm:p-5 space-y-3.5 ${
-              cardAtTop ? 'top-4 sm:top-20' : 'bottom-4 sm:bottom-6'
-            }`}
+            ref={cardRef}
+            initial={{
+              opacity: 0,
+              scale: 0.94,
+              top: floatPos.top,
+              left: floatPos.left,
+            }}
+            animate={{
+              opacity: 1,
+              scale: 1,
+              top: floatPos.top,
+              left: floatPos.left,
+            }}
+            exit={{opacity: 0, scale: 0.94}}
+            transition={{type: 'spring', stiffness: 320, damping: 28}}
+            style={{width: floatPos.width}}
+            className="fixed z-10 rounded-2xl bg-[#FAF9F7]/95 dark:bg-[#141418]/95 backdrop-blur-md border border-amber-500/40 shadow-[0_18px_40px_rgba(0,0,0,0.38)] p-3.5 space-y-2.5"
           >
-            {/* Header + Dismiss */}
-            <div className="flex items-start justify-between gap-2.5">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-9 h-9 rounded-xl bg-amber-500 text-zinc-950 flex items-center justify-center shrink-0">
-                  <Icon className="w-4 h-4" />
+            {floatPos.arrowSide === 'top' && (
+              <span
+                aria-hidden="true"
+                style={{left: floatPos.arrowLeft - 6}}
+                className="absolute -top-1.5 w-3 h-3 rotate-45 bg-[#FAF9F7] dark:bg-[#141418] border-l border-t border-amber-500/40"
+              />
+            )}
+            {floatPos.arrowSide === 'bottom' && (
+              <span
+                aria-hidden="true"
+                style={{left: floatPos.arrowLeft - 6}}
+                className="absolute -bottom-1.5 w-3 h-3 rotate-45 bg-[#FAF9F7] dark:bg-[#141418] border-r border-b border-amber-500/40"
+              />
+            )}
+
+            {/* Compact Header */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="w-7 h-7 rounded-lg bg-amber-500 text-zinc-950 flex items-center justify-center shrink-0">
+                  <Icon className="w-3.5 h-3.5" />
                 </span>
                 <div className="min-w-0">
-                  <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600 dark:text-amber-400">
-                    <Sparkles className="w-3 h-3" />
-                    <span>
-                      Feature {stepIdx + 1} of {TUTORIAL_FEATURES.length}
-                    </span>
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                    {stepIdx + 1}/{TUTORIAL_FEATURES.length} · {current.shortLabel}
                   </p>
                   <h2
                     id="tutorial-popup-title"
-                    className="font-display text-base font-bold text-zinc-950 dark:text-white truncate"
+                    className="font-display text-sm font-bold text-zinc-950 dark:text-white truncate leading-tight"
                   >
                     {current.title}
                   </h2>
@@ -282,82 +367,66 @@ export function SiteTutorialModal({
                   onClose();
                 }}
                 aria-label="Close tutorial"
-                className="min-w-[34px] min-h-[34px] -mr-1 -mt-1 rounded-lg flex items-center justify-center text-zinc-500 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-900/5 dark:hover:bg-white/5"
+                className="w-7 h-7 rounded-lg flex items-center justify-center text-zinc-400 hover:text-zinc-950 dark:hover:text-white hover:bg-zinc-900/5 dark:hover:bg-white/5 shrink-0"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            {/* 4 Interactive Feature Tabs */}
-            <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-zinc-200/70 dark:bg-zinc-900 border border-zinc-900/[0.06] dark:border-white/[0.08]">
-              {TUTORIAL_FEATURES.map((feat, idx) => {
-                const active = idx === stepIdx;
-                return (
+            {/* Single-sentence Crisp Hint */}
+            <p className="text-xs text-zinc-600 dark:text-zinc-300 leading-snug">
+              {current.hint}
+            </p>
+
+            {/* Footer Controls */}
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              {/* Clickable Progress Dots */}
+              <div className="flex items-center gap-1.5" aria-label="Tutorial steps">
+                {TUTORIAL_FEATURES.map((feat, idx) => (
                   <button
                     key={feat.id}
                     type="button"
+                    aria-label={`Step ${idx + 1}: ${feat.shortLabel}`}
                     onClick={() => {
                       vibrateTap();
                       setStepIdx(idx);
                     }}
-                    className={`min-h-[30px] px-1.5 rounded-lg text-[11px] font-semibold truncate transition-colors ${
-                      active
-                        ? 'bg-white dark:bg-zinc-800 text-zinc-950 dark:text-white shadow-sm'
-                        : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-950 dark:hover:text-zinc-200'
+                    className={`h-1.5 rounded-full transition-all ${
+                      idx === stepIdx
+                        ? 'w-4 bg-amber-500'
+                        : 'w-1.5 bg-zinc-300 dark:bg-zinc-700 hover:bg-amber-400'
                     }`}
+                  />
+                ))}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {current.actionType === 'whatsapp' ? (
+                  <a
+                    href={buildWhatsAppQuickOrderUrl(
+                      settings.whatsapp,
+                      settings.business_name
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => {
+                      vibrateTap();
+                      onClose();
+                    }}
+                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-emerald-500 text-zinc-950 text-[11px] font-semibold hover:bg-emerald-400 transition-colors"
                   >
-                    {feat.shortLabel}
+                    <span>{current.actionLabel}</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleTryFeature}
+                    className="h-7 px-2 rounded-lg text-[11px] font-semibold text-amber-600 dark:text-amber-400 hover:bg-amber-500/10 transition-colors"
+                  >
+                    {current.actionLabel}
                   </button>
-                );
-              })}
-            </div>
+                )}
 
-            {/* Clear "What it does" + "How to use" */}
-            <div className="p-3.5 rounded-xl bg-white dark:bg-[#1B1B20] border border-zinc-900/[0.08] dark:border-white/[0.08] space-y-2 text-xs leading-relaxed">
-              <p className="text-zinc-950 dark:text-zinc-100">
-                <strong className="text-amber-600 dark:text-amber-400">
-                  What it does:{' '}
-                </strong>
-                {current.whatItDoes}
-              </p>
-              <p className="text-zinc-600 dark:text-zinc-300">
-                <strong className="text-zinc-950 dark:text-white">
-                  How to use it:{' '}
-                </strong>
-                {current.howToUse}
-              </p>
-            </div>
-
-            {/* Try Button + Back / Next Controls */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-              {current.actionType === 'whatsapp' ? (
-                <a
-                  href={buildWhatsAppQuickOrderUrl(
-                    settings.whatsapp,
-                    settings.business_name
-                  )}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => {
-                    vibrateTap();
-                    onClose();
-                  }}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl bg-emerald-500 text-zinc-950 text-xs font-semibold hover:bg-emerald-400 transition-colors"
-                >
-                  <MessageCircle className="w-3.5 h-3.5" />
-                  <span>{current.actionLabel}</span>
-                </a>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleTryFeature}
-                  className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-xl border border-zinc-900/15 dark:border-white/15 bg-white dark:bg-zinc-900 text-xs font-semibold text-zinc-800 dark:text-zinc-100 hover:border-amber-500 transition-colors"
-                >
-                  <span>{current.actionLabel}</span>
-                </button>
-              )}
-
-              <div className="flex items-center gap-1.5 ml-auto">
                 {stepIdx > 0 && (
                   <button
                     type="button"
@@ -365,10 +434,10 @@ export function SiteTutorialModal({
                       vibrateTap();
                       setStepIdx((i) => Math.max(0, i - 1));
                     }}
-                    className="inline-flex items-center gap-1 min-h-[38px] px-3 rounded-xl border border-zinc-900/10 dark:border-white/15 text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-900/5 dark:hover:bg-white/5"
+                    aria-label="Previous tip"
+                    className="w-7 h-7 rounded-lg border border-zinc-900/10 dark:border-white/15 flex items-center justify-center text-zinc-600 dark:text-zinc-300 hover:bg-zinc-900/5 dark:hover:bg-white/5"
                   >
                     <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Back</span>
                   </button>
                 )}
 
@@ -381,10 +450,10 @@ export function SiteTutorialModal({
                         Math.min(TUTORIAL_FEATURES.length - 1, i + 1)
                       );
                     }}
-                    className="inline-flex items-center gap-1 min-h-[38px] px-3.5 rounded-xl bg-amber-500 text-zinc-950 text-xs font-semibold hover:bg-amber-400 transition-colors"
+                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-lg bg-amber-500 text-zinc-950 text-[11px] font-bold hover:bg-amber-400 transition-colors"
                   >
                     <span>Next</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <ArrowRight className="w-3 h-3" />
                   </button>
                 ) : (
                   <button
@@ -393,9 +462,9 @@ export function SiteTutorialModal({
                       vibrateTap();
                       onClose();
                     }}
-                    className="inline-flex items-center gap-1 min-h-[38px] px-4 rounded-xl bg-amber-500 text-zinc-950 text-xs font-semibold hover:bg-amber-400 transition-colors"
+                    className="h-7 px-3 rounded-lg bg-amber-500 text-zinc-950 text-[11px] font-bold hover:bg-amber-400 transition-colors"
                   >
-                    <span>Done</span>
+                    Done
                   </button>
                 )}
               </div>

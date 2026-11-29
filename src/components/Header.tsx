@@ -172,6 +172,7 @@ export function Header({
 
             <button
               type="button"
+              data-tutorial="header-bag"
               onClick={() => {
                 vibrateTap();
                 if (itemCount > 0) {

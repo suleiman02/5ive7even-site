@@ -50,6 +50,7 @@ interface AuthContextValue {
   authBusy: boolean;
   authError: string | null;
   authPopupBlocked: boolean;
+  authDomainUnauthorized: boolean;
   profile: UserProfileRecord | null;
   savedCards: SavedCardRecord[];
   remoteOrders: OrderRecord[];
@@ -116,6 +117,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authPopupBlocked, setAuthPopupBlocked] = useState(false);
+  const [authDomainUnauthorized, setAuthDomainUnauthorized] = useState(false);
   const authBusyRef = useRef(false);
   const [profile, setProfile] = useState<UserProfileRecord | null>(null);
   const [savedCards, setSavedCards] = useState<SavedCardRecord[]>([]);
@@ -137,6 +139,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
       if (nextUser) {
         setAuthError(null);
         setAuthPopupBlocked(false);
+        setAuthDomainUnauthorized(false);
       } else {
         setProfile(null);
         setSavedCards([]);
@@ -342,6 +345,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
   const clearAuthError = useCallback(() => {
     setAuthError(null);
     setAuthPopupBlocked(false);
+    setAuthDomainUnauthorized(false);
   }, []);
 
   const signInWithGoogle = useCallback(async (): Promise<boolean> => {
@@ -350,6 +354,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
     setAuthBusy(true);
     setAuthError(null);
     setAuthPopupBlocked(false);
+    setAuthDomainUnauthorized(false);
     try {
       await signInWithPopup(auth, googleProvider);
       return true;
@@ -387,9 +392,10 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
       if (code === 'auth/unauthorized-domain') {
         const host =
           typeof window !== 'undefined' ? window.location.hostname : 'this host';
-        setAuthPopupBlocked(true);
+        setAuthPopupBlocked(false);
+        setAuthDomainUnauthorized(true);
         setAuthError(
-          `Google sign-in is not yet authorized on ${host}. You can browse as Guest or continue in Firebase Authorized Domains.`
+          `Google sign-in is not yet enabled for ${host}. Tap "Order Directly as Guest" below to order and pay right away, or add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`
         );
         return false;
       }
@@ -700,6 +706,7 @@ export function AuthProvider({children}: {children: React.ReactNode}) {
         authBusy,
         authError,
         authPopupBlocked,
+        authDomainUnauthorized,
         profile,
         savedCards,
         remoteOrders,

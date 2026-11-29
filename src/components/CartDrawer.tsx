@@ -89,6 +89,7 @@ export function CartDrawer({
 
   const [customerName, setCustomerName] = useState('');
   const [phone, setPhone] = useState(activeCustomerPhone);
+  const [checkoutEmail, setCheckoutEmail] = useState('');
   const [address, setAddress] = useState('');
   const [notes, setNotes] = useState('');
   const [orderHealthNote, setOrderHealthNote] = useState('');
@@ -117,14 +118,21 @@ export function CartDrawer({
       if (!address && profile.defaultAddress) {
         setAddress(profile.defaultAddress);
       }
+      if (!checkoutEmail && (profile.email || user?.email)) {
+        setCheckoutEmail(profile.email || user?.email || '');
+      }
+    } else if (user?.email && !checkoutEmail) {
+      setCheckoutEmail(user.email);
     }
   }, [
     open,
     phone,
     customerName,
     address,
+    checkoutEmail,
     activeCustomerPhone,
     profile,
+    user?.email,
     setActiveCustomerPhone,
   ]);
 
@@ -312,6 +320,7 @@ export function CartDrawer({
     const order = placeOrder({
       customer_name: customerName,
       phone: effectivePhone,
+      userEmail: checkoutEmail.trim() || user?.email || undefined,
       address: finalAddress,
       notes,
       health_notes: orderHealthNote,
@@ -402,7 +411,7 @@ export function CartDrawer({
                   2. Details
                 </span>
                 <span className="text-zinc-400">→</span>
-                <span className="text-zinc-500 dark:text-zinc-400">3. Paystack</span>
+                <span className="text-zinc-500 dark:text-zinc-400">3. Paystack → WhatsApp</span>
               </div>
             )}
 
@@ -939,6 +948,23 @@ export function CartDrawer({
                     />
                   </div>
 
+                  <div className="space-y-1">
+                    <label
+                      htmlFor="co-email"
+                      className="text-xs font-medium text-zinc-700 dark:text-zinc-300"
+                    >
+                      Email for Receipt (Optional — works without login)
+                    </label>
+                    <input
+                      id="co-email"
+                      type="email"
+                      value={checkoutEmail}
+                      onChange={(e) => setCheckoutEmail(e.target.value)}
+                      placeholder="you@example.com (optional)"
+                      className="w-full min-h-[40px] px-3.5 rounded-xl text-sm bg-white dark:bg-[#17171B] border border-zinc-900/10 dark:border-white/10 text-zinc-950 dark:text-white focus:border-amber-500 focus:outline-none"
+                    />
+                  </div>
+
                   <div className="space-y-1.5">
                     <div className="flex items-center justify-between">
                       <label
@@ -1023,16 +1049,16 @@ export function CartDrawer({
                     />
                   </div>
 
-                  {/* Direct Paystack Payment Preview */}
+                  {/* Direct Paystack -> WhatsApp Confirmation Preview */}
                   <div className="p-3.5 rounded-2xl bg-white dark:bg-[#17171B] border border-zinc-900/[0.08] dark:border-white/[0.08] flex items-center justify-between gap-3">
                     <div className="flex items-center gap-2.5 min-w-0">
                       <CreditCard className="w-4 h-4 text-amber-500 shrink-0" />
                       <div className="min-w-0">
                         <p className="text-xs font-semibold text-zinc-950 dark:text-white truncate">
-                          Pay via Paystack Next Step
+                          Pay with Paystack → Confirm on WhatsApp
                         </p>
                         <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
-                          Choose Card, Bank Transfer, or USSD directly on Paystack · ~{settings.target_delivery_minutes}m delivery
+                          Pay via Card, Bank Transfer, or USSD first, then get directed straight to WhatsApp with your receipt · ~{settings.target_delivery_minutes}m delivery
                         </p>
                       </div>
                     </div>

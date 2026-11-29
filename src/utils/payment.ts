@@ -110,6 +110,8 @@ export function buildPaystackCheckoutUrl(
     if (resolvedEmail) {
       url.searchParams.set('email', resolvedEmail);
       readOnlyFields.push('email');
+    } else {
+      url.searchParams.set('email', 'guest@5ive7even.com');
     }
     if (firstName) {
       url.searchParams.set('first_name', firstName);

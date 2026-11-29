@@ -1229,7 +1229,7 @@ export function ControlHubModal({
                               {formatNaira(o.total)}
                             </p>
                             <a
-                              href={o.map_link}
+                              href={normalizeSafePaymentUrl(o.map_link) ?? '#'}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 text-xs text-zinc-500 hover:text-amber-500 mt-1"

@@ -19,6 +19,7 @@ import {useStore} from '../context/StoreContext';
 import {OrderRecord, OrderStatus} from '../types/controlSheet';
 import {formatNaira} from '../utils/geo';
 import {vibrateAdd} from '../utils/haptics';
+import {normalizeSafePaymentUrl} from '../utils/payment';
 import {buildWhatsAppOrderUrl} from '../utils/whatsapp';
 
 interface OrderTrackerSectionProps {
@@ -150,10 +151,7 @@ export function OrderTrackerSection({
       id="track"
       className="py-8 md:py-14 border-b border-zinc-900/[0.08] dark:border-white/[0.08]"
     >
-      <div
-        data-tutorial="track-order"
-        className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8"
-      >
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6 sm:space-y-8">
         {/* Section Header + Search */}
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
           <div>
@@ -165,7 +163,10 @@ export function OrderTrackerSection({
             </p>
           </div>
 
-          <div className="flex items-center gap-2 w-full md:w-80">
+          <div
+            data-tutorial="track-order"
+            className="flex items-center gap-2 w-full md:w-80"
+          >
             <div className="relative flex-1">
               <Search className="w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -585,7 +586,7 @@ export function OrderTrackerSection({
                       <span>Send Receipt on WhatsApp</span>
                     </a>
                     <a
-                      href={activeOrder.map_link}
+                      href={normalizeSafePaymentUrl(activeOrder.map_link) ?? '#zones'}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-xl border border-zinc-900/10 dark:border-white/10 text-xs font-medium text-zinc-700 dark:text-zinc-200 hover:border-amber-500/40"
